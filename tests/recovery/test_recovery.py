@@ -1,0 +1,231 @@
+import json
+import os
+from unittest.mock import patch
+
+import httpx
+import pytest
+from sqlalchemy import func, select
+
+from app.database import get_session_factory
+from app.models.entities import ChangeEvent, Commitment, IdempotencyKey, Task
+from app.repositories import memory as repo
+from tests.conftest import user_headers
+
+
+def test_rollback_on_task_creation_failure(client) -> None:
+    note = client.post(
+        "/notes",
+        json={"content": "I promised Priya the roadmap by today."},
+        headers=user_headers("alice"),
+    ).json()
+    cand_id = client.post(
+        f"/notes/{note['id']}/extract",
+        json={"mode": "rules"},
+        headers=user_headers("alice"),
+    ).json()["candidates"][0]["id"]
+
+    with (
+        patch.object(repo, "append_change_event", side_effect=RuntimeError("boom")),
+        pytest.raises(RuntimeError),
+    ):
+        client.post(
+            f"/candidates/{cand_id}/confirm",
+            json={},
+            headers=user_headers("alice", **{"Idempotency-Key": "fail-event"}),
+        )
+
+    with get_session_factory()() as session:
+        assert session.execute(select(func.count(Commitment.id))).scalar_one() == 0
+        assert session.execute(select(func.count(Task.id))).scalar_one() == 0
+        assert session.execute(select(func.count(IdempotencyKey.id))).scalar_one() == 0
+        events = session.execute(
+            select(func.count(ChangeEvent.id)).where(
+                ChangeEvent.event_type == "commitment_confirmed"
+            )
+        ).scalar_one()
+        assert events == 0
+
+    retry = client.post(
+        f"/candidates/{cand_id}/confirm",
+        json={},
+        headers=user_headers("alice", **{"Idempotency-Key": "fail-event"}),
+    )
+    assert retry.status_code == 201
+
+
+def test_rollback_on_insert_task_failure(client) -> None:
+    note = client.post(
+        "/notes",
+        json={"content": "I promised Priya the roadmap by today."},
+        headers=user_headers("alice"),
+    ).json()
+    cand_id = client.post(
+        f"/notes/{note['id']}/extract",
+        json={"mode": "rules"},
+        headers=user_headers("alice"),
+    ).json()["candidates"][0]["id"]
+
+    with (
+        patch("app.services.memory_service.Task", side_effect=RuntimeError("task_boom")),
+        pytest.raises(RuntimeError),
+    ):
+        client.post(
+            f"/candidates/{cand_id}/confirm",
+            json={},
+            headers=user_headers("alice", **{"Idempotency-Key": "fail-task"}),
+        )
+
+    with get_session_factory()() as session:
+        assert session.execute(select(func.count(Commitment.id))).scalar_one() == 0
+        assert session.execute(select(func.count(Task.id))).scalar_one() == 0
+        assert session.execute(select(func.count(IdempotencyKey.id))).scalar_one() == 0
+
+
+def test_lost_response_and_application_restart(clean_app_factory) -> None:
+    _, client1 = clean_app_factory()
+    with client1:
+        note = client1.post(
+            "/notes",
+            json={"content": "I promised Priya the roadmap by today."},
+            headers=user_headers("alice"),
+        ).json()
+        cand_id = client1.post(
+            f"/notes/{note['id']}/extract",
+            json={"mode": "rules"},
+            headers=user_headers("alice"),
+        ).json()["candidates"][0]["id"]
+        committed = client1.post(
+            f"/candidates/{cand_id}/confirm",
+            json={},
+            headers=user_headers("alice", **{"Idempotency-Key": "lost-resp-key"}),
+        )
+        assert committed.status_code == 201
+        comm_id = committed.json()["commitment"]["id"]
+        task_id = committed.json()["task"]["id"]
+
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.database import reset_engine
+    from app.main import create_app
+
+    cfg = Settings(
+        database_url=os.environ.get(
+            "TEST_DATABASE_URL",
+            "postgresql+psycopg://nile:nile@127.0.0.1:55432/nile_memory",
+        ),
+        cursor_secret="test-cursor-secret-value",
+    )
+    reset_engine(cfg)
+    restarted = TestClient(create_app(settings=cfg))
+    with restarted:
+        replayed = restarted.post(
+            f"/candidates/{cand_id}/confirm",
+            json={},
+            headers=user_headers("alice", **{"Idempotency-Key": "lost-resp-key"}),
+        )
+        assert replayed.status_code == 201
+        assert replayed.json()["idempotency_replayed"] is True
+        assert replayed.json()["commitment"]["id"] == comm_id
+        assert replayed.json()["task"]["id"] == task_id
+
+
+@pytest.mark.parametrize(
+    "scenario,expected_status",
+    [
+        ("timeout", "timeout"),
+        ("unavailable", "unavailable"),
+        ("malformed_json", "invalid_response"),
+        ("bad_schema", "invalid_response"),
+        ("oversized", "oversized"),
+    ],
+)
+def test_local_model_failure_modes_preserve_rule_candidates(
+    clean_app_factory,
+    scenario: str,
+    expected_status: str,
+) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        if scenario == "timeout":
+            raise httpx.ReadTimeout("timed out")
+        if scenario == "unavailable":
+            raise httpx.ConnectError("connection refused")
+        if scenario == "malformed_json":
+            return httpx.Response(200, text="not-json-at-all")
+        if scenario == "bad_schema":
+            return httpx.Response(200, json={"message": {"content": '{"wrong": []}'}})
+        big = "x" * 70000
+        return httpx.Response(200, json={"message": {"content": big}})
+
+    _, client = clean_app_factory(
+        settings_override={"ollama_enabled": True, "ollama_max_response_bytes": 65536},
+        ollama_transport=httpx.MockTransport(handler),
+    )
+    with client:
+        note = client.post(
+            "/notes",
+            json={"content": "I promised Priya the roadmap."},
+            headers=user_headers("alice"),
+        ).json()
+        ext = client.post(
+            f"/notes/{note['id']}/extract",
+            json={"mode": "adaptive"},
+            headers=user_headers("alice"),
+        )
+        assert ext.status_code == 200
+        body = ext.json()
+        assert body["model_status"] == expected_status
+        assert body["fallback_triggered"] is True
+        assert len(body["candidates"]) == 1
+        assert body["candidates"][0]["fields"]["recipient"]["normalized_value"] == "Priya"
+
+
+def test_invalid_model_generated_evidence_is_rejected(clean_app_factory) -> None:
+    note_text = "I gave Priya my word about the Q4 roadmap next week."
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        inner = {
+            "candidates": [
+                {
+                    "span_start": 0,
+                    "span_end": len(note_text),
+                    "promisor": {"value": "Alice", "span_start": 0, "span_end": 1},
+                    "recipient": {"value": "Mallory", "span_start": 7, "span_end": 12},
+                    "item": {"value": "the Q4 roadmap", "span_start": 27, "span_end": 41},
+                    "due_date": {"value": "2026-12-30", "span_start": 0, "span_end": 5},
+                }
+            ]
+        }
+        return httpx.Response(200, json={"message": {"content": json.dumps(inner)}})
+
+    _, client = clean_app_factory(
+        settings_override={"ollama_enabled": True},
+        ollama_transport=httpx.MockTransport(handler),
+    )
+    with client:
+        note = client.post(
+            "/notes",
+            json={"content": note_text},
+            headers=user_headers("alice"),
+        ).json()
+        ext = client.post(
+            f"/notes/{note['id']}/extract",
+            json={"mode": "model"},
+            headers=user_headers("alice"),
+        ).json()
+        assert ext["unsupported_fields_dropped"] >= 3
+        if ext["candidates"]:
+            cand = ext["candidates"][0]
+            assert cand["fields"]["recipient"]["value_status"] == "unknown"
+            assert cand["fields"]["due_date"]["value_status"] == "unknown"
+
+
+@pytest.mark.ollama
+def test_optional_real_ollama_smoke() -> None:
+    from app.config import Settings
+    from app.extraction.ollama_client import OllamaExtractorClient
+
+    cfg = Settings(ollama_enabled=True, ollama_model="qwen2.5:3b", ollama_timeout_seconds=30.0)
+    ollama = OllamaExtractorClient(cfg)
+    result = ollama.extract("I promised Priya the roadmap by 28 December.", "2026-12-20")
+    assert result.status in {"ok", "unavailable", "timeout", "invalid_response"}
