@@ -1,0 +1,12 @@
+- Worth preserving: composite `(user_id, id)` foreign keys across tables enforce tenant isolation in PostgreSQL alongside repository filters.
+- Worth preserving: acquiring `FOR SHARE` on evidence notes before `FOR UPDATE` on commitments and `user_change_cursors` prevents confirmation-vs-revocation races and deadlocks.
+- Worth revisiting: `GET /brief` returns all matching commitments unpaginated, which caused ORM/Pydantic serialization latency to grow from 2.65 ms (1k notes) to 30.46 ms (10k notes) for the heavy user.
+- Trade-off: serializing change feed positions via a per-user `user_change_cursors` row lock guarantees strict commit-consistent ordering without skipped events, at the cost of write contention for a single high-throughput user.
+- Trade-off: manual factual edits via `PATCH /commitments/{id}` require owned, non-revoked source evidence, rejecting unsupported ad-hoc text edits to protect brief trustworthiness.
+- Revocation choice: revoking a correction note never silently restores superseded field values; the current field becomes `unsupported` (`NULL`), and revoking an origin note excludes the commitment even if fields were later corrected.
+- Date assumption: relative expressions resolve from the note creation date (`reference_date` in `APP_TIMEZONE`); ambiguous slash dates such as `03/04/2027` are kept `ambiguous` instead of guessing locale order.
+- Brief assumption: overdue confirmed commitments and commitments with unknown due dates are included by default (`include_overdue=true`).
+- Auth assumption: `X-User-ID` is treated as a simulated caller identifier, not production authentication.
+- Change feed status: `GET /changes?after=<cursor>` is implemented and tested, including a delayed-transaction blocking test confirming no committed event can be skipped.
+- Not executed locally: live `qwen2.5:3b` Ollama inference (server not running), `k6` load scripts (`k6` not installed), PostgreSQL crash/restart test, and 100k/1M-note benchmark scales.
+- Current extraction rules prioritize precision and valid spans over paraphrased recall; indirect promises route to the optional local model fallback via structured reason codes.

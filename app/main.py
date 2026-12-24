@@ -1,0 +1,78 @@
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.api.routes import router
+from app.config import Settings, get_settings
+from app.database import get_session_factory, reset_engine
+from app.exceptions import DomainError
+from app.extraction.ollama_client import OllamaExtractorClient
+from app.extraction.router import AdaptiveExtractionRouter
+from app.services.memory_service import MemoryService
+
+
+def create_app(
+    settings: Settings | None = None,
+    ollama_transport: httpx.BaseTransport | None = None,
+) -> FastAPI:
+    cfg = settings or get_settings()
+    if settings is not None:
+        reset_engine(cfg)
+
+    ollama_client = OllamaExtractorClient(cfg, transport=ollama_transport)
+    extraction_router = AdaptiveExtractionRouter(ollama_client)
+    memory_service = MemoryService(
+        settings=cfg,
+        session_factory=get_session_factory(),
+        router=extraction_router,
+    )
+
+    application = FastAPI(
+        title="nile-memory-engine",
+        version="0.1.0",
+        description=(
+            "Reliable commitment memory engine with immutable note storage, "
+            "adaptive rules-first extraction, deterministic evidence validation, "
+            "explicit user confirmation, optimistic concurrency control, "
+            "field-level revisions, evidence revocation, and a commit-consistent change feed. "
+            "All business endpoints require the X-User-ID header."
+        ),
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+    )
+    application.state.settings = cfg
+    application.state.memory_service = memory_service
+    application.state.ollama_client = ollama_client
+
+    @application.exception_handler(DomainError)
+    async def domain_error_handler(_request: Request, exc: DomainError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "code": exc.code,
+                "message": exc.message,
+                "details": exc.details,
+            },
+        )
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        _request: Request,
+        exc: RequestValidationError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "code": "request_validation_error",
+                "message": "Request payload or parameters failed validation",
+                "details": {"errors": exc.errors()},
+            },
+        )
+
+    application.include_router(router)
+    return application
+
+
+app = create_app()
