@@ -1,0 +1,123 @@
+{
+  "hardware": {
+    "os": "macOS-27.2.1-arm64-arm-64bit",
+    "python": "3.12.13",
+    "cpu": "Apple M1 Pro",
+    "logical_cores": 8,
+    "memory_total_gb": 16.0
+  },
+  "pool_config": {
+    "pool_size": 20,
+    "max_overflow": 20,
+    "pool_timeout_s": 10
+  },
+  "dataset_totals": {
+    "notes": 10102,
+    "commitments": 5101
+  },
+  "operations_per_endpoint": 100,
+  "cold_start_note_ms": 25.81,
+  "steady_state_wall_s": 4.421,
+  "endpoints": {
+    "create_note": {
+      "samples": 100,
+      "min_ms": 1.794,
+      "avg_ms": 2.198,
+      "max_ms": 3.45,
+      "p50_ms": 2.131,
+      "p90_ms": 2.361,
+      "p95_ms": 2.587,
+      "p99_ms": 3.286,
+      "p99_9_ms": null,
+      "rps": 22.62
+    },
+    "extract_rules": {
+      "samples": 100,
+      "min_ms": 2.978,
+      "avg_ms": 3.73,
+      "max_ms": 12.358,
+      "p50_ms": 3.503,
+      "p90_ms": 4.1,
+      "p95_ms": 4.409,
+      "p99_ms": 7.465,
+      "p99_9_ms": null,
+      "rps": 22.62
+    },
+    "confirm_candidate": {
+      "samples": 100,
+      "min_ms": 5.004,
+      "avg_ms": 5.948,
+      "max_ms": 21.812,
+      "p50_ms": 5.448,
+      "p90_ms": 6.469,
+      "p95_ms": 8.922,
+      "p99_ms": 11.169,
+      "p99_9_ms": null,
+      "rps": 22.62
+    },
+    "get_brief_heavy_user": {
+      "samples": 100,
+      "min_ms": 22.498,
+      "avg_ms": 30.464,
+      "max_ms": 64.368,
+      "p50_ms": 24.859,
+      "p90_ms": 43.595,
+      "p95_ms": 45.069,
+      "p99_ms": 49.898,
+      "p99_9_ms": null,
+      "rps": 22.62
+    },
+    "get_changes_heavy_user": {
+      "samples": 100,
+      "min_ms": 1.522,
+      "avg_ms": 1.866,
+      "max_ms": 7.676,
+      "p50_ms": 1.688,
+      "p90_ms": 2.125,
+      "p95_ms": 2.368,
+      "p99_ms": 3.906,
+      "p99_9_ms": null,
+      "rps": 22.62
+    },
+    "concurrent_confirm_diff_keys": {
+      "samples": 20,
+      "min_ms": 45.493,
+      "avg_ms": 47.491,
+      "max_ms": 49.99,
+      "p50_ms": 47.728,
+      "p90_ms": 48.944,
+      "p95_ms": 49.422,
+      "p99_ms": 49.99,
+      "p99_9_ms": null,
+      "rps": 363.69,
+      "concurrency": 20,
+      "created_201": 1,
+      "expected_conflict_409": 19
+    }
+  },
+  "correctness": {
+    "unexpected_errors": 0,
+    "duplicate_commitments": 0,
+    "duplicate_tasks": 0
+  },
+  "postgres": {
+    "server_version": "18.3 (Homebrew)",
+    "xact_commit_delta": 1136,
+    "xact_rollback_delta": 435,
+    "deadlocks_delta": 0,
+    "database_size_mb": 35.88,
+    "index_size_mb": 15.19,
+    "wal_generated_kb": 1199.13,
+    "buffer_cache_hit_ratio": 0.999595,
+    "explain_brief_execution_ms": 0.452,
+    "explain_brief_node_type": "Index Only Scan",
+    "explain_changes_execution_ms": 0.05,
+    "explain_changes_node_type": "Limit"
+  },
+  "resources": {
+    "app_cpu_pct": 85.73,
+    "app_rss_start_mb": 79.22,
+    "app_rss_end_mb": 86.78,
+    "pool_checked_out_end": 0
+  }
+}

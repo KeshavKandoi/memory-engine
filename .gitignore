@@ -14,5 +14,5 @@ results/*.json
 results/*.csv
 !results/.gitkeep
 evaluation/generated/
-models/
+/models/
 .DS_Store
