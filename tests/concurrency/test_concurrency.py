@@ -1,18 +1,19 @@
 import contextlib
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from uuid import UUID
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.config import Settings
 from app.database import get_session_factory
 from app.exceptions import ConflictError, PreconditionFailedError
 from app.extraction.ollama_client import OllamaExtractorClient
 from app.extraction.router import AdaptiveExtractionRouter
-from app.models.entities import ChangeEvent, Commitment, Task
+from app.models.entities import Candidate, ChangeEvent, Commitment, IdempotencyKey, Task
 from app.repositories import memory as repo
 from app.schemas.api import ConfirmCandidateRequest, CreateCorrectionRequest, PatchCommitmentRequest
 from app.services.memory_service import MemoryService
@@ -40,7 +41,7 @@ def test_concurrent_confirm_identical_idempotency_key(
     cand_id = ext.candidates[0].id
     barrier = threading.Barrier(workers)
 
-    def worker() -> tuple[int, UUID]:
+    def worker() -> tuple[int, UUID, UUID, bool]:
         barrier.wait(timeout=15)
         status_code, body = service.confirm_candidate(
             user_id="alice",
@@ -48,7 +49,7 @@ def test_concurrent_confirm_identical_idempotency_key(
             idempotency_key="same-concurrent-key",
             request=ConfirmCandidateRequest(task_title="Ship roadmap"),
         )
-        return status_code, body.commitment.id
+        return status_code, body.commitment.id, body.task.id, body.idempotency_replayed
 
     with ThreadPoolExecutor(max_workers=min(workers, 32)) as pool:
         if workers <= 32:
@@ -77,14 +78,35 @@ def test_concurrent_confirm_identical_idempotency_key(
             assert not errors, f"Unexpected errors: {errors[:5]}"
 
     assert len(results) == workers
-    assert all(code == 201 for code, _ in results)
-    assert len({cid for _, cid in results}) == 1
+    assert all(code == 201 for code, _, _, _ in results)
+    assert len({cid for _, cid, _, _ in results}) == 1
+    assert len({tid for _, _, tid, _ in results}) == 1
+    assert sum(1 for _, _, _, replayed in results if replayed is False) == 1
+    assert sum(1 for _, _, _, replayed in results if replayed is True) == workers - 1
 
+    expected_comm_id = results[0][1]
+    expected_task_id = results[0][2]
     with get_session_factory()() as session:
         comm_count = session.execute(select(func.count(Commitment.id))).scalar_one()
         task_count = session.execute(select(func.count(Task.id))).scalar_one()
+        idem_rows = session.execute(select(IdempotencyKey)).scalars().all()
+        confirmed_events = (
+            session.execute(
+                select(ChangeEvent).where(ChangeEvent.event_type == "commitment_confirmed")
+            )
+            .scalars()
+            .all()
+        )
+        cand_row = session.execute(select(Candidate).where(Candidate.id == cand_id)).scalar_one()
         assert comm_count == 1
         assert task_count == 1
+        assert len(idem_rows) == 1
+        assert idem_rows[0].resource_id == expected_comm_id
+        assert len(confirmed_events) == 1
+        assert confirmed_events[0].entity_id == expected_comm_id
+        assert confirmed_events[0].payload["candidate_id"] == str(cand_id)
+        assert confirmed_events[0].payload["task_id"] == str(expected_task_id)
+        assert cand_row.status == "confirmed"
 
 
 @pytest.mark.parametrize("workers", [2, 10])
@@ -572,3 +594,425 @@ def test_duplicate_concurrent_extraction_and_independent_commitments(
     with get_session_factory()() as session:
         assert session.execute(select(func.count(Commitment.id))).scalar_one() == 2
         assert session.execute(select(func.count(Task.id))).scalar_one() == 2
+
+
+def test_confirm_same_key_deterministic_lock_interleaving(
+    clean_app_factory,
+    db_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clean_app_factory()
+    service = _make_service(db_settings)
+    note = service.create_note(
+        user_id="alice",
+        content="I promised Priya the roadmap by 30 December 2026.",
+    )
+    cand_id = service.extract_note(user_id="alice", note_id=note.id, mode="rules").candidates[0].id
+
+    original_append = repo.append_change_event
+    original_get_idem = repo.get_idempotency_record
+    holder_locked = threading.Event()
+    waiter_missed_precheck = threading.Event()
+    release_holder = threading.Event()
+    lock = threading.Lock()
+    state = {"append_paused": False, "holder_tid": None}
+
+    def intercepted_get_idem(session, user_id: str, idempotency_key: str):
+        row = original_get_idem(session, user_id, idempotency_key)
+        if (
+            state["holder_tid"] is not None
+            and threading.get_ident() != state["holder_tid"]
+            and row is None
+        ):
+            waiter_missed_precheck.set()
+        return row
+
+    def intercepted_append(session, **kwargs):
+        event = original_append(session, **kwargs)
+        should_pause = False
+        if kwargs.get("event_type") == "commitment_confirmed":
+            with lock:
+                if not state["append_paused"]:
+                    state["append_paused"] = True
+                    state["holder_tid"] = threading.get_ident()
+                    should_pause = True
+        if should_pause:
+            holder_locked.set()
+            assert release_holder.wait(timeout=10)
+        return event
+
+    monkeypatch.setattr(repo, "get_idempotency_record", intercepted_get_idem)
+    monkeypatch.setattr(repo, "append_change_event", intercepted_append)
+
+    results: list[tuple[int, UUID, UUID, bool]] = []
+    errors: list[BaseException] = []
+
+    def invoke_confirm() -> None:
+        try:
+            status_code, body = service.confirm_candidate(
+                user_id="alice",
+                candidate_id=cand_id,
+                idempotency_key="interleaved-key",
+                request=ConfirmCandidateRequest(task_title="Ship roadmap"),
+            )
+            with lock:
+                results.append(
+                    (status_code, body.commitment.id, body.task.id, body.idempotency_replayed)
+                )
+        except BaseException as exc:
+            with lock:
+                errors.append(exc)
+
+    first = threading.Thread(target=invoke_confirm)
+    second = threading.Thread(target=invoke_confirm)
+    first.start()
+    assert holder_locked.wait(timeout=10)
+
+    second.start()
+    assert waiter_missed_precheck.wait(timeout=10)
+    with get_session_factory()() as monitor:
+        lock_observed = False
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            waiting = monitor.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                )
+            ).scalar_one()
+            if waiting >= 1:
+                lock_observed = True
+                break
+            time.sleep(0.01)
+    assert lock_observed is True
+    assert second.is_alive()
+
+    release_holder.set()
+    first.join(timeout=10)
+    second.join(timeout=10)
+
+    assert not errors, f"Unexpected errors: {errors}"
+    assert len(results) == 2
+    assert all(code == 201 for code, _, _, _ in results)
+    assert len({cid for _, cid, _, _ in results}) == 1
+    assert len({tid for _, _, tid, _ in results}) == 1
+    assert sorted(replayed for _, _, _, replayed in results) == [False, True]
+
+    with get_session_factory()() as session:
+        assert session.execute(select(func.count(Commitment.id))).scalar_one() == 1
+        assert session.execute(select(func.count(Task.id))).scalar_one() == 1
+        assert session.execute(select(func.count(IdempotencyKey.id))).scalar_one() == 1
+        assert (
+            session.execute(
+                select(func.count(ChangeEvent.id)).where(
+                    ChangeEvent.event_type == "commitment_confirmed"
+                )
+            ).scalar_one()
+            == 1
+        )
+
+
+def test_concurrent_confirm_conflicting_request_bodies(
+    clean_app_factory,
+    db_settings: Settings,
+) -> None:
+    clean_app_factory()
+    service = _make_service(db_settings)
+    note = service.create_note(
+        user_id="alice",
+        content="I promised Priya the roadmap by 30 December 2026.",
+    )
+    cand_id = service.extract_note(user_id="alice", note_id=note.id, mode="rules").candidates[0].id
+    workers = 10
+    barrier = threading.Barrier(workers)
+
+    def worker(idx: int):
+        title = "Title A" if idx % 2 == 0 else "Title B"
+        barrier.wait(timeout=15)
+        try:
+            code, body = service.confirm_candidate(
+                user_id="alice",
+                candidate_id=cand_id,
+                idempotency_key="shared-conflict-body-key",
+                request=ConfirmCandidateRequest(task_title=title),
+            )
+            return (
+                "ok",
+                code,
+                body.commitment.id,
+                body.task.id,
+                body.task.title,
+                body.idempotency_replayed,
+            )
+        except ConflictError as exc:
+            return ("conflict", exc.status_code, exc.code)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        outcomes = list(pool.map(worker, range(workers)))
+
+    ok_items = [o for o in outcomes if o[0] == "ok"]
+    conflict_items = [o for o in outcomes if o[0] == "conflict"]
+    assert len(ok_items) == 5
+    assert len(conflict_items) == 5
+    assert all(item[1] == 201 for item in ok_items)
+    assert len({item[2] for item in ok_items}) == 1
+    assert len({item[3] for item in ok_items}) == 1
+    assert len({item[4] for item in ok_items}) == 1
+    assert sum(1 for item in ok_items if item[5] is False) == 1
+    assert sum(1 for item in ok_items if item[5] is True) == 4
+    assert all(item[1] == 409 and item[2] == "idempotency_key_conflict" for item in conflict_items)
+
+    with get_session_factory()() as session:
+        assert session.execute(select(func.count(Commitment.id))).scalar_one() == 1
+        assert session.execute(select(func.count(Task.id))).scalar_one() == 1
+        assert session.execute(select(func.count(IdempotencyKey.id))).scalar_one() == 1
+        assert (
+            session.execute(
+                select(func.count(ChangeEvent.id)).where(
+                    ChangeEvent.event_type == "commitment_confirmed"
+                )
+            ).scalar_one()
+            == 1
+        )
+
+
+def test_concurrent_confirm_same_key_different_candidates(
+    clean_app_factory,
+    db_settings: Settings,
+) -> None:
+    clean_app_factory()
+    service = _make_service(db_settings)
+    note = service.create_note(
+        user_id="alice",
+        content=(
+            "I promised Priya the roadmap by 24 December 2026.\n"
+            "I promised Ram the budget by 28 December 2026."
+        ),
+    )
+    cands = service.extract_note(user_id="alice", note_id=note.id, mode="rules").candidates
+    assert len(cands) == 2
+    barrier = threading.Barrier(2)
+
+    def worker(cid: UUID):
+        barrier.wait(timeout=10)
+        try:
+            code, body = service.confirm_candidate(
+                user_id="alice",
+                candidate_id=cid,
+                idempotency_key="same-key-diff-cand",
+                request=ConfirmCandidateRequest(task_title="Shared title"),
+            )
+            return ("ok", code, cid, body.commitment.id, body.idempotency_replayed)
+        except ConflictError as exc:
+            return ("conflict", exc.status_code, cid, exc.code)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(worker, [cands[0].id, cands[1].id]))
+
+    ok_items = [o for o in outcomes if o[0] == "ok"]
+    conflict_items = [o for o in outcomes if o[0] == "conflict"]
+    assert len(ok_items) == 1
+    assert len(conflict_items) == 1
+    assert ok_items[0][1] == 201 and ok_items[0][4] is False
+    assert conflict_items[0][1] == 409 and conflict_items[0][3] == "idempotency_key_conflict"
+
+    winner_cid = ok_items[0][2]
+    loser_cid = conflict_items[0][2]
+    with get_session_factory()() as session:
+        assert session.execute(select(func.count(Commitment.id))).scalar_one() == 1
+        assert session.execute(select(func.count(Task.id))).scalar_one() == 1
+        assert session.execute(select(func.count(IdempotencyKey.id))).scalar_one() == 1
+        assert (
+            session.execute(
+                select(func.count(ChangeEvent.id)).where(
+                    ChangeEvent.event_type == "commitment_confirmed"
+                )
+            ).scalar_one()
+            == 1
+        )
+        winner = session.execute(select(Candidate).where(Candidate.id == winner_cid)).scalar_one()
+        loser = session.execute(select(Candidate).where(Candidate.id == loser_cid)).scalar_one()
+        assert winner.status == "confirmed"
+        assert loser.status == "pending"
+
+
+def test_concurrent_confirm_identical_key_different_users(
+    clean_app_factory,
+    db_settings: Settings,
+) -> None:
+    clean_app_factory()
+    service = _make_service(db_settings)
+    note_a = service.create_note(
+        user_id="alice",
+        content="I promised Priya the roadmap by 30 December 2026.",
+    )
+    note_b = service.create_note(
+        user_id="bob",
+        content="I promised Priya the roadmap by 30 December 2026.",
+    )
+    cand_a = service.extract_note(user_id="alice", note_id=note_a.id, mode="rules").candidates[0].id
+    cand_b = service.extract_note(user_id="bob", note_id=note_b.id, mode="rules").candidates[0].id
+    barrier = threading.Barrier(2)
+
+    def worker(user_id: str, cid: UUID):
+        barrier.wait(timeout=10)
+        return service.confirm_candidate(
+            user_id=user_id,
+            candidate_id=cid,
+            idempotency_key="cross-user-same-key",
+            request=ConfirmCandidateRequest(task_title="Ship roadmap"),
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fa = pool.submit(worker, "alice", cand_a)
+        fb = pool.submit(worker, "bob", cand_b)
+        code_a, body_a = fa.result()
+        code_b, body_b = fb.result()
+
+    assert code_a == 201 and body_a.idempotency_replayed is False
+    assert code_b == 201 and body_b.idempotency_replayed is False
+    assert body_a.commitment.id != body_b.commitment.id
+    assert body_a.task.id != body_b.task.id
+
+    with get_session_factory()() as session:
+        assert session.execute(select(func.count(Commitment.id))).scalar_one() == 2
+        assert session.execute(select(func.count(Task.id))).scalar_one() == 2
+        assert session.execute(select(func.count(IdempotencyKey.id))).scalar_one() == 2
+        assert (
+            session.execute(
+                select(func.count(ChangeEvent.id)).where(
+                    ChangeEvent.event_type == "commitment_confirmed"
+                )
+            ).scalar_one()
+            == 2
+        )
+
+    with pytest.raises(Exception) as exc_info:
+        service.get_commitment(user_id="bob", commitment_id=body_a.commitment.id)
+    assert getattr(exc_info.value, "status_code", None) == 404
+
+
+def test_confirm_rollback_leaves_no_idempotency_reservation_and_retry_succeeds(
+    clean_app_factory,
+    db_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clean_app_factory()
+    service = _make_service(db_settings)
+    note = service.create_note(
+        user_id="alice",
+        content="I promised Priya the roadmap by 30 December 2026.",
+    )
+    cand_id = service.extract_note(user_id="alice", note_id=note.id, mode="rules").candidates[0].id
+    original_append = repo.append_change_event
+
+    def failing_append(session, **kwargs):
+        if kwargs.get("event_type") == "commitment_confirmed":
+            raise RuntimeError("injected_change_event_failure")
+        return original_append(session, **kwargs)
+
+    monkeypatch.setattr(repo, "append_change_event", failing_append)
+    with pytest.raises(RuntimeError, match="injected_change_event_failure"):
+        service.confirm_candidate(
+            user_id="alice",
+            candidate_id=cand_id,
+            idempotency_key="retry-after-fail",
+            request=ConfirmCandidateRequest(task_title="Ship roadmap"),
+        )
+
+    with get_session_factory()() as session:
+        assert session.execute(select(func.count(Commitment.id))).scalar_one() == 0
+        assert session.execute(select(func.count(Task.id))).scalar_one() == 0
+        assert session.execute(select(func.count(IdempotencyKey.id))).scalar_one() == 0
+        assert (
+            session.execute(
+                select(func.count(ChangeEvent.id)).where(
+                    ChangeEvent.event_type == "commitment_confirmed"
+                )
+            ).scalar_one()
+            == 0
+        )
+        cand = session.execute(select(Candidate).where(Candidate.id == cand_id)).scalar_one()
+        assert cand.status == "pending"
+
+    monkeypatch.setattr(repo, "append_change_event", original_append)
+    code1, body1 = service.confirm_candidate(
+        user_id="alice",
+        candidate_id=cand_id,
+        idempotency_key="retry-after-fail",
+        request=ConfirmCandidateRequest(task_title="Ship roadmap"),
+    )
+    code2, body2 = service.confirm_candidate(
+        user_id="alice",
+        candidate_id=cand_id,
+        idempotency_key="retry-after-fail",
+        request=ConfirmCandidateRequest(task_title="Ship roadmap"),
+    )
+    assert code1 == 201 and body1.idempotency_replayed is False
+    assert code2 == 201 and body2.idempotency_replayed is True
+    assert body1.commitment.id == body2.commitment.id
+    assert body1.task.id == body2.task.id
+
+
+def test_confirm_idempotency_replay_after_api_restart(
+    clean_app_factory,
+    db_settings: Settings,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.database import reset_engine
+    from app.main import create_app
+
+    _, client1 = clean_app_factory()
+    headers = {"X-User-ID": "alice"}
+    with client1:
+        note_res = client1.post(
+            "/notes",
+            json={"content": "I promised Priya the roadmap by 30 December 2026."},
+            headers=headers,
+        )
+        assert note_res.status_code == 201
+        ext_res = client1.post(
+            f"/notes/{note_res.json()['id']}/extract",
+            json={"mode": "rules"},
+            headers=headers,
+        )
+        assert ext_res.status_code == 200
+        cand_id = ext_res.json()["candidates"][0]["id"]
+        confirm_res = client1.post(
+            f"/candidates/{cand_id}/confirm",
+            json={"task_title": "Ship roadmap"},
+            headers={**headers, "Idempotency-Key": "restart-replay-key"},
+        )
+        assert confirm_res.status_code == 201
+        assert confirm_res.headers["etag"] == '"1"'
+        original = confirm_res.json()
+        assert original["idempotency_replayed"] is False
+
+    reset_engine()
+    restarted_app = create_app(settings=db_settings)
+    with TestClient(restarted_app) as client2:
+        replay_res = client2.post(
+            f"/candidates/{cand_id}/confirm",
+            json={"task_title": "Ship roadmap"},
+            headers={**headers, "Idempotency-Key": "restart-replay-key"},
+        )
+        assert replay_res.status_code == 201
+        assert replay_res.headers["etag"] == '"1"'
+        replayed = replay_res.json()
+        assert replayed["idempotency_replayed"] is True
+        assert replayed["commitment"]["id"] == original["commitment"]["id"]
+        assert replayed["task"]["id"] == original["task"]["id"]
+
+    with get_session_factory()() as session:
+        assert session.execute(select(func.count(Commitment.id))).scalar_one() == 1
+        assert session.execute(select(func.count(Task.id))).scalar_one() == 1
+        assert session.execute(select(func.count(IdempotencyKey.id))).scalar_one() == 1
+        assert (
+            session.execute(
+                select(func.count(ChangeEvent.id)).where(
+                    ChangeEvent.event_type == "commitment_confirmed"
+                )
+            ).scalar_one()
+            == 1
+        )
