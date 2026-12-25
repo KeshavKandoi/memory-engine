@@ -145,7 +145,11 @@ def test_local_model_failure_modes_preserve_rule_candidates(
     scenario: str,
     expected_status: str,
 ) -> None:
+    calls = 0
+
     def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
         if scenario == "timeout":
             raise httpx.ReadTimeout("timed out")
         if scenario == "unavailable":
@@ -164,6 +168,57 @@ def test_local_model_failure_modes_preserve_rule_candidates(
     with client:
         note = client.post(
             "/notes",
+            json={
+                "content": (
+                    "I promised Priya the roadmap by 28 December 2026.\n"
+                    "I gave Ram my word that the spec lands soon."
+                )
+            },
+            headers=user_headers("alice"),
+        ).json()
+        ext = client.post(
+            f"/notes/{note['id']}/extract",
+            json={"mode": "adaptive"},
+            headers=user_headers("alice"),
+        )
+        assert ext.status_code == 200
+        body = ext.json()
+        assert calls == 1
+        assert body["model_invoked"] is True
+        assert body["model_status"] == expected_status
+        assert body["fallback_triggered"] is True
+        assert "UNCOVERED_CLAUSE" in body["routing_reasons"]
+        assert body["surviving_error_count"] == 0
+        assert len(body["candidates"]) == 1
+        cand = body["candidates"][0]
+        assert cand["status"] == "pending"
+        assert cand["extraction_method"] == "rules"
+        assert cand["fields"]["recipient"]["normalized_value"] == "Priya"
+        assert cand["fields"]["item"]["normalized_value"] == "the roadmap"
+        assert cand["fields"]["due_date"]["normalized_value"] == "2026-12-28"
+
+        brief = client.get("/brief?date=2026-12-30", headers=user_headers("alice")).json()
+        assert brief["items"] == []
+        with get_session_factory()() as session:
+            assert session.execute(select(func.count(Commitment.id))).scalar_one() == 0
+            assert session.execute(select(func.count(Task.id))).scalar_one() == 0
+
+
+def test_missing_due_date_alone_does_not_trigger_ai_fallback(clean_app_factory) -> None:
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={"message": {"content": '{"candidates":[]}'}})
+
+    _, client = clean_app_factory(
+        settings_override={"ollama_enabled": True},
+        ollama_transport=httpx.MockTransport(handler),
+    )
+    with client:
+        note = client.post(
+            "/notes",
             json={"content": "I promised Priya the roadmap."},
             headers=user_headers("alice"),
         ).json()
@@ -174,10 +229,14 @@ def test_local_model_failure_modes_preserve_rule_candidates(
         )
         assert ext.status_code == 200
         body = ext.json()
-        assert body["model_status"] == expected_status
-        assert body["fallback_triggered"] is True
+        assert calls == 0
+        assert body["model_invoked"] is False
+        assert body["model_status"] == "skipped"
+        assert body["fallback_triggered"] is False
+        assert "MISSING_DUE_DATE" in body["routing_reasons"]
         assert len(body["candidates"]) == 1
         assert body["candidates"][0]["fields"]["recipient"]["normalized_value"] == "Priya"
+        assert body["candidates"][0]["fields"]["due_date"]["value_status"] == "unknown"
 
 
 def test_invalid_model_generated_evidence_is_rejected(clean_app_factory) -> None:
@@ -237,18 +296,26 @@ def test_rollback_on_correction_and_revocation_failure(client) -> None:
     bundle = extract_and_confirm(
         client,
         "alice",
-        "I promised Priya the roadmap by 24 December.",
+        "I promised Priya the roadmap by 24 December 2026.",
         "rec-corr-init",
     )
     comm_id = bundle["confirm"]["commitment"]["id"]
     orig_note_id = bundle["note"]["id"]
-    corr_text = "Moved to 28 December."
+    corr_text = "Moved to 28 December 2026."
     corr_note = client.post(
         "/notes",
         json={"content": corr_text},
         headers=user_headers("alice"),
     ).json()
-    d_start = corr_text.index("28 December")
+    d_start = corr_text.index("28 December 2026")
+
+    before_note = client.get(f"/notes/{orig_note_id}", headers=user_headers("alice")).json()
+    before_comm = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    before_events = client.get("/changes?limit=100", headers=user_headers("alice")).json()["events"]
+    assert before_comm["due_date"] == "2026-12-24"
+    assert before_comm["version"] == 1
+    assert len(before_comm["revisions"]) == 4
+    assert before_note["revoked_at"] is None
 
     with (
         patch.object(repo, "append_change_event", side_effect=RuntimeError("corr_boom")),
@@ -264,17 +331,21 @@ def test_rollback_on_correction_and_revocation_failure(client) -> None:
                         "field_name": "due_date",
                         "value": "2026-12-28",
                         "span_start": d_start,
-                        "span_end": d_start + len("28 December"),
+                        "span_end": d_start + len("28 December 2026"),
                     }
                 ],
             },
             headers=user_headers("alice"),
         )
 
-    after_corr_fail = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
-    assert after_corr_fail["version"] == 1
-    assert after_corr_fail["due_date"] == "2026-12-24"
-    assert len(after_corr_fail["revisions"]) == 4
+    after_corr_note = client.get(f"/notes/{orig_note_id}", headers=user_headers("alice")).json()
+    after_corr_comm = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    after_corr_events = client.get("/changes?limit=100", headers=user_headers("alice")).json()[
+        "events"
+    ]
+    assert after_corr_comm == before_comm
+    assert after_corr_note == before_note
+    assert after_corr_events == before_events
 
     with (
         patch.object(repo, "append_change_event", side_effect=RuntimeError("rev_boom")),
@@ -286,11 +357,14 @@ def test_rollback_on_correction_and_revocation_failure(client) -> None:
             headers=user_headers("alice"),
         )
 
-    still_note = client.get(f"/notes/{orig_note_id}", headers=user_headers("alice")).json()
-    assert still_note["revoked_at"] is None
-    still_comm = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
-    assert still_comm["version"] == 1
-    assert still_comm["support_status"] == "supported"
+    after_rev_note = client.get(f"/notes/{orig_note_id}", headers=user_headers("alice")).json()
+    after_rev_comm = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    after_rev_events = client.get("/changes?limit=100", headers=user_headers("alice")).json()[
+        "events"
+    ]
+    assert after_rev_note == before_note
+    assert after_rev_comm == before_comm
+    assert after_rev_events == before_events
 
 
 def test_empty_model_response_and_connection_pool_recovery(clean_app_factory) -> None:
