@@ -116,7 +116,7 @@ Response includes extraction diagnostics (`model_status`, `fallback_triggered`, 
 
 ### `POST /candidates/{candidate_id}/confirm` (`201`)
 
-Request (optional `task_title`; note caveat in [ARCHITECTURE.md](ARCHITECTURE.md#known-design-issues)):
+Request (optional `task_title` — customizable label tagged `title_source: "user_label"`, blank values rejected with `422`):
 
 ```json
 {"task_title": "Send roadmap to Priya"}

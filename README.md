@@ -85,10 +85,10 @@ Frozen synthetic conditional-audit set ([300 examples, seed 20261225](evaluation
 
 | Mode | TP | FP | FN | Precision | Recall | F1 | Exact Field | AI Calls | Skipped OK | Avg (ms) | P95 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `rules` | 121 | 0 | 29 | 100.00% | 80.67% | 89.30% | 100.00% | 0 | 280 | 0.17 | 0.42 |
-| `adaptive` | 141 | 0 | 9 | 100.00% | 94.00% | 96.91% | 97.87% | 20 | 280 | 150.92 | 1990.45 |
+| `rules` | 130 | 0 | 20 | 100.00% | 86.67% | 92.86% | 100.00% | 0 | 280 | 0.17 | 0.38 |
+| `adaptive` | 150 | 0 | 0 | 100.00% | 100.00% | 100.00% | 98.00% | 20 | 280 | 138.02 | 2011.46 |
 
-Artifacts: [eval_conditional_audit_rules.json](results/raw/eval_conditional_audit_rules.json), [eval_conditional_audit_adaptive.json](results/raw/eval_conditional_audit_adaptive.json). Earlier exposed/pre-fix runs are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+Artifacts: [eval_conditional_audit_rules_post_audit.json](results/raw/eval_conditional_audit_rules_post_audit.json), [eval_conditional_audit_adaptive_post_audit.json](results/raw/eval_conditional_audit_adaptive_post_audit.json). Earlier pre-audit/exposed runs are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Performance Results
 
@@ -113,14 +113,14 @@ REQUIRE_POSTGRES=1 TEST_DATABASE_URL="$TEST_DATABASE_URL" .venv/bin/pytest -m "n
 .venv/bin/pytest -m ollama
 ```
 
-Verified collection: **135 tests** (`134` mandatory + `1` optional `@pytest.mark.ollama` across `88` functions): unit `72`, concurrency `20`, recovery `12+1`, security `11`, invariants `9`, integration `7`, property-based `3`. Latest recorded mandatory run (PostgreSQL 18.3): `134 passed, 1 deselected in 5.96s`; Ruff `46 files already formatted`.
+Verified collection: **140 tests** (`139` mandatory + `1` optional `@pytest.mark.ollama` across `93` functions): unit `73`, concurrency `20`, recovery `12+1`, security `11`, invariants `9`, integration `11`, property-based `3`. Latest mandatory run (PostgreSQL 18.3): `139 passed, 1 deselected in 6.05s`; real Ollama smoke: `1 passed`; Ruff `47 files already formatted`.
 
 ## Limitations
 
 - **Simulated identity**: `X-User-ID` is not production authentication or authorization.
-- **Task title staleness**: `tasks.title` is written only at confirmation ([memory_service.py#L630-L643](app/services/memory_service.py#L630-L643)), accepts unvalidated text, and is never updated on `PATCH`, correction, or revocation (only `task.due_date` syncs).
+- **User-supplied task labels**: `tasks.title_source="generated"` titles stay synced on edits, corrections, and revocations (`"Follow up on unsupported commitment"` when unsupported). Caller-supplied `task_title` values (`title_source="user_label"`) are customizable labels, not source-evidenced claims, and are never returned by `GET /brief`.
 - **Unpaginated brief**: heavy-user `GET /brief` serialization grew from `2.65 ms` (1k notes) to `30.46 ms` (10k) despite `0.45 ms` SQL.
-- **Extraction & model limits**: the gerund guard in [evidence.py](app/extraction/evidence.py) causes all 9 conditional-audit adaptive FNs; `qwen2.5:3b` still makes occasional item-boundary mismatches.
+- **Model boundaries & warning**: `qwen2.5:3b` still produces occasional item-boundary mismatches (`98.00%` exact field on `conditional_audit`); `starlette 1.11.2` emits `StarletteDeprecationWarning` when using `httpx` instead of `httpx2` with `TestClient`.
 - **Evaluation & run scope**: synthetic corpora only; single-laptop benchmarks without reset starting DB sizes; `stress`/`spike`/`soak`/`breakpoint`, `100k`/`1M` seeding, and disposable PG restart tests remain unexecuted.
 
 ## Documentation

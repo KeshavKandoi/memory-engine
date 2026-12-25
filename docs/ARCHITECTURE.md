@@ -44,7 +44,7 @@ Allowed enum values enforced by `CHECK` constraints:
 
 ## Database Design and ER Diagram
 
-Schema definitions live in [app/models/entities.py](../app/models/entities.py), initialized by [migrations/versions/20261225_initial.py](../migrations/versions/20261225_initial.py) and refined by [migrations/versions/20261226_drop_dup_change_idx.py](../migrations/versions/20261226_drop_dup_change_idx.py).
+Schema definitions live in [app/models/entities.py](../app/models/entities.py), initialized by [migrations/versions/20261225_initial.py](../migrations/versions/20261225_initial.py), refined by [migrations/versions/20261226_drop_dup_change_idx.py](../migrations/versions/20261226_drop_dup_change_idx.py), and extended with `tasks.title_source` by [migrations/versions/20261226_task_title_source.py](../migrations/versions/20261226_task_title_source.py).
 
 ```mermaid
 erDiagram
@@ -124,6 +124,7 @@ erDiagram
         varchar user_id
         uuid commitment_id FK
         text title
+        varchar title_source
         varchar status
         date due_date
     }
@@ -241,11 +242,11 @@ Every mutating path acquires locks in a fixed order to eliminate deadlocks and c
 
 [app/services/cursor.py](../app/services/cursor.py) encodes `(user_id, position)` into an HMAC-authenticated opaque token signed with `CURSOR_SECRET`. Tampered cursors or cursors belonging to another `X-User-ID` return HTTP `400`. Holding the `user_change_cursors` row lock until commit prevents a fast concurrent transaction from committing a higher position before a slower transaction commits a lower one, avoiding permanently skipped events.
 
-## Known Design Issues
+## Task Titles and Remaining Limitations
 
-- **Task title staleness and override**: `tasks.title` is written only in `confirm_candidate` ([app/services/memory_service.py](../app/services/memory_service.py#L630-L643)) from unvalidated `request.task_title` or `_build_task_title(...)` ([memory_service.py](../app/services/memory_service.py#L162-L168)) and is never updated by `patch_commitment`, `correct_commitment`, or `revoke_note` (only `task.due_date` and `task.status` update).
-- **Unpaginated `GET /brief`**: returns all matching commitments for the user in one response.
-- **Gerund verb guard**: `_ACTION_VERB_ONLY_RE` in [app/extraction/evidence.py](../app/extraction/evidence.py) rejects `committed to delivering <Name> <item>`.
+- **Task titles (`tasks.title_source`)**: generated titles (`title_source="generated"`) are recalculated whenever `promisor`, `recipient`, or `item` changes and replaced with `"Follow up on unsupported commitment"` when `support_status != "supported"`. Caller-supplied `task_title` values (`title_source="user_label"`) are customizable labels, never source-evidenced claims, and are never returned by `GET /brief`. Revocation always clears `task.due_date` when a commitment becomes `unsupported`.
+- **Unpaginated `GET /brief`**: returns all matching commitments for the user in one response to preserve daily-brief completeness semantics.
+- **Model boundaries**: `qwen2.5:3b` still makes occasional item-boundary mismatches (3/20 accepted candidates on `conditional_audit`).
 
 ## Project Structure
 

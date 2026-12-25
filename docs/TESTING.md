@@ -30,18 +30,18 @@ TEST_DATABASE_URL="$TEST_DATABASE_URL" .venv/bin/pytest tests/concurrency
 
 ## Verified Suite Inventory
 
-Collected via `pytest --collect-only`: **135 tests** (`134` mandatory + `1` optional `@pytest.mark.ollama`). Latest recorded mandatory run on isolated PostgreSQL 18.3: `134 passed, 1 deselected, 1 warning (StarletteDeprecationWarning) in 5.96s`; Ruff `46 files already formatted`.
+Collected via `pytest --collect-only`: **140 tests** (`139` mandatory + `1` optional `@pytest.mark.ollama`). Latest mandatory run on isolated PostgreSQL 18.3: `139 passed, 1 deselected, 1 warning (StarletteDeprecationWarning) in 6.05s`; optional Ollama smoke: `1 passed in 4.77s`; Ruff `47 files already formatted`.
 
 | File | Mandatory Cases | Optional (`ollama`) | Functions |
 | --- | ---: | ---: | ---: |
-| `tests/unit/test_extraction.py` | 72 | 0 | 33 |
+| `tests/unit/test_extraction.py` | 73 | 0 | 34 |
 | `tests/concurrency/test_concurrency.py` | 20 | 0 | 16 |
 | `tests/recovery/test_recovery.py` | 12 | 1 | 9 |
 | `tests/security/test_security.py` | 11 | 0 | 11 |
 | `tests/invariants/test_invariants.py` | 9 | 0 | 9 |
-| `tests/integration/test_api.py` | 7 | 0 | 7 |
+| `tests/integration/test_api.py` | 11 | 0 | 11 |
 | `tests/property_based/test_properties.py` | 3 | 0 | 3 |
-| **Total** | **134** | **1** | **88** |
+| **Total** | **139** | **1** | **93** |
 
 ## Coverage by Category
 

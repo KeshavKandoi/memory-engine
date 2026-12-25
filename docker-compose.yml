@@ -33,7 +33,7 @@ services:
       APP_TIMEZONE: "${APP_TIMEZONE:-UTC}"
       EXTRACTION_MODE: "${EXTRACTION_MODE:-rules}"
       OLLAMA_ENABLED: "${OLLAMA_ENABLED:-false}"
-      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-http://host.docker.internal:11434}"
+      OLLAMA_BASE_URL: "${DOCKER_OLLAMA_BASE_URL:-http://host.docker.internal:11434}"
       OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen2.5:3b}"
       CURSOR_SECRET: "${CURSOR_SECRET:-local-compose-cursor-secret}"
     ports:
