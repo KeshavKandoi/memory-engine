@@ -11,11 +11,23 @@ def test_health_and_openapi_docs(client: TestClient) -> None:
     assert health.status_code == 200
     assert health.json() == {"status": "ok", "database": "ok"}
 
-    assert client.get("/docs").status_code == 200
+    docs_html = client.get("/docs")
+    assert docs_html.status_code == 200
+    assert '"docExpansion": "none"' in docs_html.text
+    assert '"defaultModelsExpandDepth": -1' in docs_html.text
     assert client.get("/redoc").status_code == 200
     spec = client.get("/openapi.json")
     assert spec.status_code == 200
-    paths = spec.json()["paths"]
+    openapi = spec.json()
+    assert [t["name"] for t in openapi["tags"]] == [
+        "System",
+        "Notes",
+        "Candidates",
+        "Commitments",
+        "Memory",
+    ]
+    assert "### Quick start" in openapi["info"]["description"]
+    paths = openapi["paths"]
     for required in (
         "/health",
         "/notes",
@@ -31,6 +43,39 @@ def test_health_and_openapi_docs(client: TestClient) -> None:
         "/changes",
     ):
         assert required in paths
+
+    assert set(paths["/health"]["get"]["responses"].keys()) == {"200", "503"}
+    assert set(paths["/notes"]["post"]["responses"].keys()) == {"201", "400", "422"}
+    assert set(paths["/brief"]["get"]["responses"].keys()) == {"200", "400", "422"}
+    assert set(paths["/changes"]["get"]["responses"].keys()) == {"200", "400", "422"}
+    assert set(paths["/notes/{note_id}/extract"]["post"]["responses"].keys()) == {
+        "200",
+        "400",
+        "404",
+        "409",
+        "422",
+    }
+    assert set(paths["/commitments/{commitment_id}"]["patch"]["responses"].keys()) == {
+        "200",
+        "400",
+        "404",
+        "409",
+        "412",
+        "422",
+        "428",
+    }
+    confirm_headers = {
+        p["name"]
+        for p in paths["/candidates/{candidate_id}/confirm"]["post"]["parameters"]
+        if p["in"] == "header"
+    }
+    assert {"X-User-ID", "Idempotency-Key"}.issubset(confirm_headers)
+    patch_headers = {
+        p["name"]
+        for p in paths["/commitments/{commitment_id}"]["patch"]["parameters"]
+        if p["in"] == "header"
+    }
+    assert {"X-User-ID", "If-Match"}.issubset(patch_headers)
 
 
 def test_immutable_raw_note_preservation(client: TestClient) -> None:

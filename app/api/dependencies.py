@@ -15,7 +15,11 @@ def get_memory_service(request: Request) -> MemoryService:
 
 
 def get_caller_user_id(
-    x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+    x_user_id: str | None = Header(
+        default=None,
+        alias="X-User-ID",
+        description="Required caller identifier (simulated identity, not production auth).",
+    ),
     settings: Settings = Depends(get_settings),
 ) -> str:
     if x_user_id is None or not x_user_id.strip():
@@ -34,7 +38,11 @@ def get_caller_user_id(
 
 
 def parse_optional_if_match(
-    if_match: str | None = Header(default=None, alias="If-Match"),
+    if_match: str | None = Header(
+        default=None,
+        alias="If-Match",
+        description='Expected commitment version or quoted ETag (for example `"1"`).',
+    ),
 ) -> int | None:
     if if_match is None or not if_match.strip():
         return None
@@ -56,7 +64,11 @@ def parse_optional_if_match(
 
 
 def require_if_match(
-    if_match: str | None = Header(default=None, alias="If-Match"),
+    if_match: str | None = Header(
+        default=None,
+        alias="If-Match",
+        description='Required expected commitment version or quoted ETag (for example `"1"`).',
+    ),
 ) -> int:
     parsed = parse_optional_if_match(if_match)
     if parsed is None:
@@ -65,7 +77,11 @@ def require_if_match(
 
 
 def require_idempotency_key(
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: str | None = Header(
+        default=None,
+        alias="Idempotency-Key",
+        description="Required unique key for idempotent candidate confirmation (1-255 chars).",
+    ),
 ) -> str:
     if idempotency_key is None or not idempotency_key.strip():
         raise DomainError(

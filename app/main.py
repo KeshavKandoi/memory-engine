@@ -61,13 +61,36 @@ def create_app(
         title="Memory Engine",
         version="0.1.0",
         description=(
-            "Reliable commitment memory engine with immutable note storage, "
-            "rules-first adaptive extraction, deterministic evidence validation, "
-            "explicit user confirmation, optimistic concurrency control, "
-            "field-level revisions, evidence revocation, and a commit-consistent change feed. "
-            "All business endpoints require the X-User-ID header as a simulated caller identity "
-            "(not production authentication)."
+            "Reliable commitment memory engine with immutable note storage, rules-first "
+            "extraction, evidence validation, explicit confirmation, optimistic concurrency, "
+            "field-level revisions, revocation, and a commit-consistent change feed.\n\n"
+            "### Quick start\n"
+            "1. Send `X-User-ID` on every business request (simulated caller identity, "
+            "not production auth).\n"
+            "2. `POST /notes` — store a raw meeting note unchanged.\n"
+            "3. `POST /notes/{note_id}/extract` — extract pending candidates with exact spans.\n"
+            "4. `POST /candidates/{candidate_id}/confirm` with `Idempotency-Key` — create a "
+            "confirmed commitment and follow-up task.\n"
+            "5. `PATCH /commitments/{commitment_id}` or "
+            "`POST /commitments/{commitment_id}/corrections` with `If-Match` — update safely.\n"
+            "6. `GET /brief` — read evidence-backed commitments; `GET /changes` — consume "
+            "committed events in order; `POST /notes/{note_id}/revoke` — revoke source evidence."
         ),
+        openapi_tags=[
+            {"name": "System", "description": "Service and database health."},
+            {"name": "Notes", "description": "Store, inspect, extract from, and revoke notes."},
+            {"name": "Candidates", "description": "Inspect extracted candidates."},
+            {
+                "name": "Commitments",
+                "description": "Confirm, inspect, update, and correct commitments.",
+            },
+            {"name": "Memory", "description": "Daily brief and change feed."},
+        ],
+        swagger_ui_parameters={
+            "docExpansion": "none",
+            "defaultModelsExpandDepth": -1,
+            "defaultModelExpandDepth": 1,
+        },
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",

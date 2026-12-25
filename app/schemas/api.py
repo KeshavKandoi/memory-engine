@@ -9,6 +9,16 @@ ExtractionModeLiteral = Literal["rules", "model", "model_only", "adaptive"]
 
 
 class ErrorResponse(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "code": "note_not_found",
+                "message": "Note not found",
+                "details": {},
+            }
+        }
+    )
+
     code: str
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
@@ -38,13 +48,28 @@ class TextRequest(BaseModel):
 class CreateNoteRequest(TextRequest):
     model_config = ConfigDict(
         extra="forbid",
-        json_schema_extra={"example": {"content": "I promised Priya the roadmap by 24 December."}},
+        json_schema_extra={
+            "example": {"content": "I promised Priya the roadmap by 24 December 2026."}
+        },
     )
 
     content: str = Field(min_length=1, max_length=200000)
 
 
 class NoteResponse(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                "content": "I promised Priya the roadmap by 24 December 2026.",
+                "created_at": "2026-12-20T09:15:00Z",
+                "reference_date": "2026-12-20",
+                "revoked_at": None,
+                "revocation_reason": None,
+            }
+        }
+    )
+
     id: UUID
     content: str
     created_at: datetime
@@ -63,6 +88,18 @@ class RevokeNoteRequest(TextRequest):
 
 
 class RevokeNoteResponse(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                "revoked_at": "2026-12-26T10:30:00Z",
+                "revocation_reason": "Source meeting note retracted",
+                "affected_commitment_ids": ["3a7e1b40-92c1-4f88-8b2d-5e6f7a8b9c01"],
+                "invalidated_candidate_ids": [],
+            }
+        }
+    )
+
     note_id: UUID
     revoked_at: datetime
     revocation_reason: str
@@ -73,7 +110,7 @@ class RevokeNoteResponse(BaseModel):
 class ExtractNoteRequest(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
-        json_schema_extra={"example": {"mode": "adaptive"}},
+        json_schema_extra={"example": {"mode": "rules"}},
     )
 
     mode: ExtractionModeLiteral | None = None
@@ -92,6 +129,69 @@ class CandidateFieldResponse(BaseModel):
 
 
 class CandidateResponse(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "id": "5c2d4e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                "source_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                "extraction_method": "rules",
+                "status": "pending",
+                "routing_reasons": [],
+                "conflict_details": [],
+                "span_start": 0,
+                "span_end": 49,
+                "created_at": "2026-12-20T09:15:02Z",
+                "confirmed_at": None,
+                "fields": {
+                    "promisor": {
+                        "field_name": "promisor",
+                        "raw_value": "I",
+                        "normalized_value": "I",
+                        "source_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                        "span_start": 0,
+                        "span_end": 1,
+                        "value_status": "extracted",
+                        "extraction_method": "rules",
+                        "validation_error": None,
+                    },
+                    "recipient": {
+                        "field_name": "recipient",
+                        "raw_value": "Priya",
+                        "normalized_value": "Priya",
+                        "source_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                        "span_start": 11,
+                        "span_end": 16,
+                        "value_status": "extracted",
+                        "extraction_method": "rules",
+                        "validation_error": None,
+                    },
+                    "item": {
+                        "field_name": "item",
+                        "raw_value": "the roadmap",
+                        "normalized_value": "the roadmap",
+                        "source_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                        "span_start": 17,
+                        "span_end": 28,
+                        "value_status": "extracted",
+                        "extraction_method": "rules",
+                        "validation_error": None,
+                    },
+                    "due_date": {
+                        "field_name": "due_date",
+                        "raw_value": "24 December 2026",
+                        "normalized_value": "2026-12-24",
+                        "source_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                        "span_start": 32,
+                        "span_end": 48,
+                        "value_status": "extracted",
+                        "extraction_method": "rules",
+                        "validation_error": None,
+                    },
+                },
+            }
+        }
+    )
+
     id: UUID
     source_note_id: UUID
     extraction_method: Literal["rules", "model", "hybrid"]
@@ -106,6 +206,28 @@ class CandidateResponse(BaseModel):
 
 
 class ExtractNoteResponse(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                "mode": "rules",
+                "model_status": "skipped",
+                "fallback_triggered": False,
+                "routing_reasons": [],
+                "raw_model_error_count": 0,
+                "surviving_error_count": 0,
+                "unsupported_fields_dropped": 0,
+                "rule_latency_ms": 0.12,
+                "model_latency_ms": 0.0,
+                "model_invoked": False,
+                "rejected_model_candidates": 0,
+                "accepted_model_candidates": 0,
+                "raw_errors_by_reason": {},
+                "candidates": [],
+            }
+        }
+    )
+
     note_id: UUID
     mode: ExtractionModeLiteral
     model_status: str
@@ -159,6 +281,39 @@ class CommitmentFieldRevisionResponse(BaseModel):
 
 
 class CommitmentResponse(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "id": "3a7e1b40-92c1-4f88-8b2d-5e6f7a8b9c01",
+                "candidate_id": "5c2d4e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                "origin_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                "origin_span_start": 0,
+                "origin_span_end": 49,
+                "status": "confirmed",
+                "support_status": "supported",
+                "version": 1,
+                "promisor": "I",
+                "recipient": "Priya",
+                "item": "the roadmap",
+                "due_date": "2026-12-24",
+                "due_date_status": "known",
+                "created_at": "2026-12-20T09:16:00Z",
+                "updated_at": "2026-12-20T09:16:00Z",
+                "current_fields": {},
+                "task": {
+                    "id": "6d8c2a11-4b5e-4c7d-9e0f-2a3b4c5d6e7f",
+                    "commitment_id": "3a7e1b40-92c1-4f88-8b2d-5e6f7a8b9c01",
+                    "title": "Send roadmap to Priya",
+                    "status": "open",
+                    "due_date": "2026-12-24",
+                    "created_at": "2026-12-20T09:16:00Z",
+                    "updated_at": "2026-12-20T09:16:00Z",
+                },
+                "revisions": None,
+            }
+        }
+    )
+
     id: UUID
     candidate_id: UUID
     origin_note_id: UUID
@@ -180,6 +335,43 @@ class CommitmentResponse(BaseModel):
 
 
 class ConfirmCandidateResponse(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "commitment": {
+                    "id": "3a7e1b40-92c1-4f88-8b2d-5e6f7a8b9c01",
+                    "candidate_id": "5c2d4e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                    "origin_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                    "origin_span_start": 0,
+                    "origin_span_end": 49,
+                    "status": "confirmed",
+                    "support_status": "supported",
+                    "version": 1,
+                    "promisor": "I",
+                    "recipient": "Priya",
+                    "item": "the roadmap",
+                    "due_date": "2026-12-24",
+                    "due_date_status": "known",
+                    "created_at": "2026-12-20T09:16:00Z",
+                    "updated_at": "2026-12-20T09:16:00Z",
+                    "current_fields": {},
+                    "task": None,
+                    "revisions": None,
+                },
+                "task": {
+                    "id": "6d8c2a11-4b5e-4c7d-9e0f-2a3b4c5d6e7f",
+                    "commitment_id": "3a7e1b40-92c1-4f88-8b2d-5e6f7a8b9c01",
+                    "title": "Send roadmap to Priya",
+                    "status": "open",
+                    "due_date": "2026-12-24",
+                    "created_at": "2026-12-20T09:16:00Z",
+                    "updated_at": "2026-12-20T09:16:00Z",
+                },
+                "idempotency_replayed": False,
+            }
+        }
+    )
+
     commitment: CommitmentResponse
     task: TaskResponse
     idempotency_replayed: bool = False
@@ -247,14 +439,14 @@ class CreateCorrectionRequest(BaseModel):
         extra="forbid",
         json_schema_extra={
             "example": {
-                "source_note_id": "00000000-0000-0000-0000-000000000001",
+                "source_note_id": "9b4e2f10-3c5d-4a7b-8e9f-0a1b2c3d4e5f",
                 "expected_version": 1,
                 "corrected_fields": [
                     {
                         "field_name": "due_date",
                         "value": "2026-12-28",
-                        "span_start": 35,
-                        "span_end": 46,
+                        "span_start": 34,
+                        "span_end": 50,
                     }
                 ],
             }
@@ -299,6 +491,61 @@ class BriefItemResponse(BaseModel):
 
 
 class BriefResponse(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "brief_date": "2026-12-24",
+                "timezone": "UTC",
+                "include_overdue": True,
+                "items": [
+                    {
+                        "commitment_id": "3a7e1b40-92c1-4f88-8b2d-5e6f7a8b9c01",
+                        "version": 1,
+                        "status": "confirmed",
+                        "origin_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                        "origin_span_start": 0,
+                        "origin_span_end": 49,
+                        "promisor": {
+                            "value": "I",
+                            "status": "supported",
+                            "source_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                            "span_start": 0,
+                            "span_end": 1,
+                            "change_source": "confirmation",
+                        },
+                        "recipient": {
+                            "value": "Priya",
+                            "status": "supported",
+                            "source_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                            "span_start": 11,
+                            "span_end": 16,
+                            "change_source": "confirmation",
+                        },
+                        "item": {
+                            "value": "the roadmap",
+                            "status": "supported",
+                            "source_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                            "span_start": 17,
+                            "span_end": 28,
+                            "change_source": "confirmation",
+                        },
+                        "due_date": {
+                            "value": "2026-12-24",
+                            "status": "supported",
+                            "source_note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                            "span_start": 32,
+                            "span_end": 48,
+                            "change_source": "confirmation",
+                        },
+                        "is_overdue": False,
+                        "task_id": "6d8c2a11-4b5e-4c7d-9e0f-2a3b4c5d6e7f",
+                        "task_status": "open",
+                    }
+                ],
+            }
+        }
+    )
+
     brief_date: date
     timezone: str
     include_overdue: bool
@@ -317,11 +564,37 @@ class ChangeEventResponse(BaseModel):
 
 
 class ChangeFeedResponse(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "events": [
+                    {
+                        "id": "1c9e8d7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f",
+                        "position": 1,
+                        "event_type": "note_created",
+                        "entity_type": "note",
+                        "entity_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                        "entity_version": 1,
+                        "payload": {
+                            "note_id": "8f1c9a2e-4d5b-4e6f-9a1b-2c3d4e5f6a70",
+                            "reference_date": "2026-12-20",
+                        },
+                        "created_at": "2026-12-20T09:15:00Z",
+                    }
+                ],
+                "next_cursor": "opaque-cursor-token",
+                "has_more": False,
+            }
+        }
+    )
+
     events: list[ChangeEventResponse]
     next_cursor: str | None
     has_more: bool
 
 
 class HealthResponse(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"example": {"status": "ok", "database": "ok"}})
+
     status: Literal["ok"]
     database: Literal["ok"]
