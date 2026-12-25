@@ -15,6 +15,10 @@ def test_health_and_openapi_docs(client: TestClient) -> None:
     assert docs_html.status_code == 200
     assert '"docExpansion": "none"' in docs_html.text
     assert '"defaultModelsExpandDepth": -1' in docs_html.text
+    assert 'href="/static/swagger.css"' in docs_html.text
+    css_res = client.get("/static/swagger.css")
+    assert css_res.status_code == 200
+    assert "text/css" in css_res.headers["content-type"]
     assert client.get("/redoc").status_code == 200
     spec = client.get("/openapi.json")
     assert spec.status_code == 200
@@ -26,7 +30,7 @@ def test_health_and_openapi_docs(client: TestClient) -> None:
         "Commitments",
         "Memory",
     ]
-    assert "### Quick start" in openapi["info"]["description"]
+    assert "**Workflow:**" in openapi["info"]["description"]
     paths = openapi["paths"]
     for required in (
         "/health",

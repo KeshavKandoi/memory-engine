@@ -1,10 +1,13 @@
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router
 from app.config import Settings, get_settings
@@ -41,6 +44,16 @@ def _sanitize_validation_errors(errors: Sequence[Any]) -> list[dict[str, Any]]:
     return sanitized
 
 
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+_SWAGGER_UI_PARAMETERS: dict[str, Any] = {
+    "docExpansion": "none",
+    "defaultModelsExpandDepth": -1,
+    "defaultModelExpandDepth": 1,
+    "displayRequestDuration": True,
+    "filter": True,
+}
+
+
 def create_app(
     settings: Settings | None = None,
     ollama_transport: httpx.BaseTransport | None = None,
@@ -61,20 +74,16 @@ def create_app(
         title="Memory Engine",
         version="0.1.0",
         description=(
-            "Reliable commitment memory engine with immutable note storage, rules-first "
-            "extraction, evidence validation, explicit confirmation, optimistic concurrency, "
-            "field-level revisions, revocation, and a commit-consistent change feed.\n\n"
-            "### Quick start\n"
-            "1. Send `X-User-ID` on every business request (simulated caller identity, "
-            "not production auth).\n"
-            "2. `POST /notes` — store a raw meeting note unchanged.\n"
-            "3. `POST /notes/{note_id}/extract` — extract pending candidates with exact spans.\n"
-            "4. `POST /candidates/{candidate_id}/confirm` with `Idempotency-Key` — create a "
-            "confirmed commitment and follow-up task.\n"
-            "5. `PATCH /commitments/{commitment_id}` or "
-            "`POST /commitments/{commitment_id}/corrections` with `If-Match` — update safely.\n"
-            "6. `GET /brief` — read evidence-backed commitments; `GET /changes` — consume "
-            "committed events in order; `POST /notes/{note_id}/revoke` — revoke source evidence."
+            "Evidence-backed commitment memory API with immutable notes, rules-first extraction, "
+            "explicit confirmation, optimistic concurrency, revisions, revocation, and an ordered "
+            "change feed.\n\n"
+            "**Workflow:** `POST /notes` → `POST /notes/{note_id}/extract` → "
+            "`POST /candidates/{candidate_id}/confirm` (`Idempotency-Key`) → "
+            "`GET /brief` · `PATCH /commitments/{commitment_id}` (`If-Match`) · "
+            "`POST /commitments/{commitment_id}/corrections` (`If-Match`) · "
+            "`POST /notes/{note_id}/revoke` · `GET /changes`\n\n"
+            "**Caller identity:** pass `X-User-ID` on all business requests "
+            "(simulated identity, not production authentication)."
         ),
         openapi_tags=[
             {"name": "System", "description": "Service and database health."},
@@ -86,15 +95,26 @@ def create_app(
             },
             {"name": "Memory", "description": "Daily brief and change feed."},
         ],
-        swagger_ui_parameters={
-            "docExpansion": "none",
-            "defaultModelsExpandDepth": -1,
-            "defaultModelExpandDepth": 1,
-        },
-        docs_url="/docs",
+        docs_url=None,
         redoc_url="/redoc",
         openapi_url="/openapi.json",
     )
+    application.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+    application.state.settings = cfg
+    application.state.memory_service = memory_service
+    application.state.ollama_client = ollama_client
+
+    @application.get("/docs", include_in_schema=False)
+    async def swagger_ui() -> HTMLResponse:
+        base = get_swagger_ui_html(
+            openapi_url=application.openapi_url or "/openapi.json",
+            title=f"{application.title} - API Docs",
+            swagger_ui_parameters=_SWAGGER_UI_PARAMETERS,
+        )
+        custom_link = '<link rel="stylesheet" type="text/css" href="/static/swagger.css">'
+        html = base.body.decode("utf-8").replace("</head>", f"{custom_link}\n</head>", 1)
+        return HTMLResponse(content=html, status_code=200)
+
     application.state.settings = cfg
     application.state.memory_service = memory_service
     application.state.ollama_client = ollama_client
