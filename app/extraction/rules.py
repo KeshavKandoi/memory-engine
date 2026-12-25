@@ -18,7 +18,7 @@ ACTION_VERBS = (
     r"send|deliver|share|give|prepare|finish|submit|email|review|provide|complete|"
     r"update|draft|write|ship|publish|finalize|forward|upload|hand\s+over|create"
 )
-_GERUND_VERBS = (
+GERUND_VERBS = (
     r"sending|delivering|sharing|giving|preparing|finishing|submitting|emailing|reviewing|"
     r"providing|completing|updating|drafting|writing|shipping|publishing|finalizing|"
     r"forwarding|uploading|handing\s+over|creating"
@@ -51,7 +51,7 @@ _COMMITMENT_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
     re.compile(
-        rf"(?P<promisor>\bI\b)\s+committed\s+to\s+(?P<verb>{_GERUND_VERBS})\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
+        rf"(?P<promisor>\bI\b)\s+committed\s+to\s+(?P<verb>{GERUND_VERBS})\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
         re.IGNORECASE,
     ),
     re.compile(
@@ -67,7 +67,7 @@ _COMMITMENT_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
     re.compile(
-        rf"(?P<promisor>\b[A-Z][A-Za-z'’\-]+)\s+(?:promised|agreed\s+to\s+(?:{ACTION_VERBS})|committed\s+to\s+(?:{_GERUND_VERBS}))\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
+        rf"(?P<promisor>\b[A-Z][A-Za-z'’\-]+)\s+(?:promised|agreed\s+to\s+(?:{ACTION_VERBS})|committed\s+to\s+(?:{GERUND_VERBS}))\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
     ),
 )
 
@@ -130,7 +130,7 @@ STOP_ENTITY_WORDS = frozenset(
     }
 )
 
-_SENTENCE_SPLIT_RE = re.compile(r"[^.!?\n]+(?:[.!?]+|\n|$)")
+_SENTENCE_SPLIT_RE = re.compile(r"""[^.!?\n]+(?:[.!?]+["”’']*|\n|$)""")
 
 _CLAUSE_SPLIT_RE = re.compile(r"\s*;\s*|\s+\b(?:and\s+also|but)\b\s+", re.IGNORECASE)
 
@@ -700,6 +700,7 @@ def _match_commitment_in_clause(
         rec_start_end = match.span("recipient") if "recipient" in match.groupdict() else (-1, -1)
         item_start, item_end = match.span("item")
         verb_group = match.groupdict().get("verb")
+        verb_included_in_item = False
         if verb_group is not None and "verb" in match.groupdict():
             v_start, _ = match.span("verb")
             if rec_group and not _is_valid_recipient(rec_group):
@@ -708,6 +709,7 @@ def _match_commitment_in_clause(
                 rec_start_end = (-1, -1)
             elif not rec_group:
                 item_start = v_start
+                verb_included_in_item = True
             else:
                 item_start = match.span("item")[0]
         elif rec_group and not _is_valid_recipient(rec_group):
@@ -752,13 +754,12 @@ def _match_commitment_in_clause(
                     value_status="extracted",
                     extraction_method="rules",
                 )
-                if verb_group is None:
-                    i_s, i_e = suffix_match.span("item")
-                    item_trim_start, item_trim_end = _trim_span(
-                        text,
-                        item_trim_start + i_s,
-                        item_trim_start + i_e,
-                    )
+                i_s, i_e = suffix_match.span("item")
+                item_trim_start, item_trim_end = _trim_span(
+                    text,
+                    item_trim_start + i_s,
+                    item_trim_start + i_e,
+                )
             else:
                 recipient_field = _unknown_field("recipient")
                 reasons.append("MISSING_RECIPIENT")
@@ -767,7 +768,11 @@ def _match_commitment_in_clause(
             continue
 
         item_raw = text[item_trim_start:item_trim_end]
-        if verb_group is not None and recipient_field.value_status == "extracted":
+        if (
+            verb_group is not None
+            and not verb_included_in_item
+            and recipient_field.value_status == "extracted"
+        ):
             v_start, v_end = match.span("verb")
             verb_word = text[clause_start + v_start : clause_start + v_end]
             item_norm = normalize_item(f"{verb_word} {item_raw}")

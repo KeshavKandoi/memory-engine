@@ -397,3 +397,259 @@ def test_yearless_rollover_and_overdue_with_controlled_note_clock(client: TestCl
         ).json()
         assert len(brief_jan1["items"]) == 1
         assert brief_jan1["items"][0]["is_overdue"] is False
+
+
+def test_generated_task_title_syncs_on_correction_edit_and_revocation(client: TestClient) -> None:
+    bundle = extract_and_confirm(
+        client,
+        "alice",
+        "I promised Priya the roadmap by 24 December 2026.",
+        "task-sync-1",
+    )
+    comm_id = bundle["confirm"]["commitment"]["id"]
+    orig_note_id = bundle["note"]["id"]
+    assert bundle["confirm"]["task"]["title_source"] == "generated"
+    assert bundle["confirm"]["task"]["title"] == "the roadmap (for Priya)"
+
+    rec_note = client.post(
+        "/notes",
+        json={"content": "Owner changed to Ram."},
+        headers=user_headers("alice"),
+    ).json()
+    r_s = rec_note["content"].index("Ram")
+    corr_rec = client.post(
+        f"/commitments/{comm_id}/corrections",
+        json={
+            "source_note_id": rec_note["id"],
+            "expected_version": 1,
+            "corrected_fields": [
+                {"field_name": "recipient", "value": "Ram", "span_start": r_s, "span_end": r_s + 3}
+            ],
+        },
+        headers=user_headers("alice", **{"If-Match": '"1"'}),
+    )
+    assert corr_rec.status_code == 200
+    assert corr_rec.json()["task"]["title"] == "the roadmap (for Ram)"
+
+    item_note = client.post(
+        "/notes",
+        json={"content": "Deliverable is the Q1 roadmap deck."},
+        headers=user_headers("alice"),
+    ).json()
+    item_text = "the Q1 roadmap deck"
+    i_s = item_note["content"].index(item_text)
+    patched = client.patch(
+        f"/commitments/{comm_id}",
+        json={
+            "field_updates": [
+                {
+                    "field_name": "item",
+                    "value": item_text,
+                    "source_note_id": item_note["id"],
+                    "span_start": i_s,
+                    "span_end": i_s + len(item_text),
+                }
+            ]
+        },
+        headers=user_headers("alice", **{"If-Match": '"2"'}),
+    )
+    assert patched.status_code == 200
+    assert patched.json()["task"]["title"] == "the Q1 roadmap deck (for Ram)"
+
+    due_note = client.post(
+        "/notes",
+        json={"content": "Deadline moved to 28 December 2026."},
+        headers=user_headers("alice"),
+    ).json()
+    d_text = "28 December 2026"
+    d_s = due_note["content"].index(d_text)
+    corr_due = client.post(
+        f"/commitments/{comm_id}/corrections",
+        json={
+            "source_note_id": due_note["id"],
+            "expected_version": 3,
+            "corrected_fields": [
+                {
+                    "field_name": "due_date",
+                    "value": "2026-12-28",
+                    "span_start": d_s,
+                    "span_end": d_s + len(d_text),
+                }
+            ],
+        },
+        headers=user_headers("alice", **{"If-Match": '"3"'}),
+    )
+    assert corr_due.status_code == 200
+    assert corr_due.json()["task"]["due_date"] == "2026-12-28"
+
+    client.post(
+        f"/notes/{rec_note['id']}/revoke",
+        json={"reason": "wrong recipient"},
+        headers=user_headers("alice"),
+    )
+    after_rec_rev = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    assert after_rec_rev["support_status"] == "supported"
+    assert after_rec_rev["recipient"] is None
+    assert after_rec_rev["task"]["title"] == "the Q1 roadmap deck"
+
+    client.post(
+        f"/notes/{orig_note_id}/revoke",
+        json={"reason": "origin retracted"},
+        headers=user_headers("alice"),
+    )
+    after_orig_rev = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    assert after_orig_rev["support_status"] == "revoked_origin"
+    assert after_orig_rev["status"] == "unsupported"
+    assert after_orig_rev["task"]["title"] == "Follow up on unsupported commitment"
+    assert after_orig_rev["task"]["due_date"] is None
+    assert client.get("/brief?date=2026-12-28", headers=user_headers("alice")).json()["items"] == []
+
+
+def test_user_label_task_title_distinguished_and_blank_rejected(client: TestClient) -> None:
+    note = client.post(
+        "/notes",
+        json={"content": "I promised Priya the roadmap by 24 December 2026."},
+        headers=user_headers("alice"),
+    ).json()
+    cand_id = client.post(
+        f"/notes/{note['id']}/extract",
+        json={"mode": "rules"},
+        headers=user_headers("alice"),
+    ).json()["candidates"][0]["id"]
+
+    blank = client.post(
+        f"/candidates/{cand_id}/confirm",
+        json={"task_title": "   "},
+        headers=user_headers("alice", **{"Idempotency-Key": "label-blank"}),
+    )
+    assert blank.status_code == 422
+
+    first = client.post(
+        f"/candidates/{cand_id}/confirm",
+        json={"task_title": "Q1 prep label"},
+        headers=user_headers("alice", **{"Idempotency-Key": "label-ok"}),
+    )
+    assert first.status_code == 201
+    comm_id = first.json()["commitment"]["id"]
+    assert first.json()["task"]["title"] == "Q1 prep label"
+    assert first.json()["task"]["title_source"] == "user_label"
+
+    replay = client.post(
+        f"/candidates/{cand_id}/confirm",
+        json={"task_title": "Q1 prep label"},
+        headers=user_headers("alice", **{"Idempotency-Key": "label-ok"}),
+    )
+    assert replay.status_code == 201
+    assert replay.json()["idempotency_replayed"] is True
+    assert replay.json()["task"]["title_source"] == "user_label"
+
+    brief = client.get("/brief?date=2026-12-24", headers=user_headers("alice")).json()
+    assert len(brief["items"]) == 1
+    assert "title" not in brief["items"][0]
+
+    client.post(
+        f"/notes/{note['id']}/revoke",
+        json={"reason": "retracted"},
+        headers=user_headers("alice"),
+    )
+    after = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    assert after["task"]["title"] == "Q1 prep label"
+    assert after["task"]["title_source"] == "user_label"
+    assert after["task"]["due_date"] is None
+    assert client.get("/brief?date=2026-12-24", headers=user_headers("alice")).json()["items"] == []
+
+
+def test_patch_restores_missing_required_evidence_on_valid_item_update(client: TestClient) -> None:
+    bundle = extract_and_confirm(
+        client,
+        "alice",
+        "I promised Priya the roadmap by 24 December 2026.",
+        "patch-restore-1",
+    )
+    comm_id = bundle["confirm"]["commitment"]["id"]
+
+    note_b = client.post(
+        "/notes",
+        json={"content": "Deliverable changed to the rollout plan."},
+        headers=user_headers("alice"),
+    ).json()
+    b_item = "the rollout plan"
+    b_s = note_b["content"].index(b_item)
+    client.post(
+        f"/commitments/{comm_id}/corrections",
+        json={
+            "source_note_id": note_b["id"],
+            "expected_version": 1,
+            "corrected_fields": [
+                {
+                    "field_name": "item",
+                    "value": b_item,
+                    "span_start": b_s,
+                    "span_end": b_s + len(b_item),
+                }
+            ],
+        },
+        headers=user_headers("alice", **{"If-Match": '"1"'}),
+    )
+
+    client.post(
+        f"/notes/{note_b['id']}/revoke",
+        json={"reason": "wrong item"},
+        headers=user_headers("alice"),
+    )
+    revoked_view = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    assert revoked_view["support_status"] == "missing_required_evidence"
+    assert revoked_view["status"] == "unsupported"
+    assert revoked_view["task"]["title"] == "Follow up on unsupported commitment"
+    assert revoked_view["task"]["due_date"] is None
+
+    still_blocked = client.patch(
+        f"/commitments/{comm_id}",
+        json={"status": "confirmed"},
+        headers=user_headers("alice", **{"If-Match": '"3"'}),
+    )
+    assert still_blocked.status_code == 409
+
+    note_c = client.post(
+        "/notes",
+        json={"content": "Confirmed deliverable is the migration spec."},
+        headers=user_headers("alice"),
+    ).json()
+    c_item = "the migration spec"
+    c_s = note_c["content"].index(c_item)
+    restored = client.patch(
+        f"/commitments/{comm_id}",
+        json={
+            "status": "confirmed",
+            "field_updates": [
+                {
+                    "field_name": "item",
+                    "value": c_item,
+                    "source_note_id": note_c["id"],
+                    "span_start": c_s,
+                    "span_end": c_s + len(c_item),
+                }
+            ],
+        },
+        headers=user_headers("alice", **{"If-Match": '"3"'}),
+    )
+    assert restored.status_code == 200
+    assert restored.json()["support_status"] == "supported"
+    assert restored.json()["status"] == "confirmed"
+    assert restored.json()["item"] == c_item
+    assert restored.json()["task"]["title"] == "the migration spec (for Priya)"
+    brief = client.get("/brief?date=2026-12-24", headers=user_headers("alice")).json()
+    assert len(brief["items"]) == 1
+    assert brief["items"][0]["item"]["source_note_id"] == note_c["id"]
+
+
+def test_gerund_commitment_end_to_end_confirm_and_brief(client: TestClient) -> None:
+    text = "Action log: I committed to delivering Priya the report by 6 January 2027."
+    bundle = extract_and_confirm(client, "alice", text, "gerund-e2e-1")
+    comm = bundle["confirm"]["commitment"]
+    assert comm["recipient"] == "Priya"
+    assert comm["item"] == "delivering the report"
+    assert comm["due_date"] == "2027-01-06"
+    brief = client.get("/brief?date=2027-01-06", headers=user_headers("alice")).json()
+    assert len(brief["items"]) == 1
+    assert brief["items"][0]["item"]["value"] == "delivering the report"

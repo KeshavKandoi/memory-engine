@@ -102,6 +102,7 @@ def _serialize_task(task: Task) -> TaskResponse:
         id=task.id,
         commitment_id=task.commitment_id,
         title=task.title,
+        title_source=task.title_source,
         status=task.status,
         due_date=task.due_date,
         created_at=task.created_at,
@@ -159,6 +160,9 @@ def _serialize_commitment(
     )
 
 
+_UNSUPPORTED_TASK_TITLE = "Follow up on unsupported commitment"
+
+
 def _build_task_title(promisor: str | None, recipient: str | None, item: str | None) -> str:
     base = item or "Follow up on commitment"
     if recipient:
@@ -166,6 +170,24 @@ def _build_task_title(promisor: str | None, recipient: str | None, item: str | N
     if promisor and promisor != "I":
         return f"{promisor}: {base}"
     return base
+
+
+def _sync_generated_task_title(task: Task, commitment: Commitment) -> bool:
+    if task.title_source != "generated":
+        return False
+    expected = (
+        _UNSUPPORTED_TASK_TITLE
+        if commitment.support_status != "supported"
+        else _build_task_title(
+            commitment.promisor_value,
+            commitment.recipient_value,
+            commitment.item_value,
+        )
+    )
+    if task.title != expected:
+        task.title = expected
+        return True
+    return False
 
 
 class MemoryService:
@@ -627,16 +649,22 @@ class MemoryService:
                     session.add(cf_row)
                     created_fields[fname] = cf_row
 
-                task_title = request.task_title or _build_task_title(
-                    commitment.promisor_value,
-                    commitment.recipient_value,
-                    commitment.item_value,
-                )
+                if request.task_title is not None:
+                    task_title = request.task_title
+                    title_source = "user_label"
+                else:
+                    task_title = _build_task_title(
+                        commitment.promisor_value,
+                        commitment.recipient_value,
+                        commitment.item_value,
+                    )
+                    title_source = "generated"
                 task = Task(
                     id=uuid.uuid4(),
                     user_id=user_id,
                     commitment_id=commitment.id,
                     title=task_title,
+                    title_source=title_source,
                     status="open",
                     due_date=due_date_val,
                     created_at=now,
@@ -874,8 +902,15 @@ class MemoryService:
                     ),
                 )
 
+            restores_item = commitment.support_status == "missing_required_evidence" and any(
+                fname == "item" for fname, *_ in validated_updates
+            )
             new_status = request.status or commitment.status
-            if commitment.support_status != "supported" and new_status == "confirmed":
+            if (
+                commitment.support_status != "supported"
+                and new_status == "confirmed"
+                and not restores_item
+            ):
                 raise ConflictError(
                     code="commitment_unsupported",
                     message="Cannot mark an unsupported commitment as confirmed",
@@ -919,15 +954,31 @@ class MemoryService:
                 )
                 changed_field_names.append(fname)
 
+            item_field = current_fields.get("item")
+            if restores_item and item_field is not None and item_field.value_status == "supported":
+                commitment.support_status = "supported"
+                if request.status is None and commitment.status == "unsupported":
+                    commitment.status = "confirmed"
+
             task = repo.get_tasks_for_commitments(session, user_id, [commitment.id]).get(
                 commitment.id
             )
             if task is not None:
+                task_changed = False
                 if request.task_status is not None:
                     task.status = request.task_status
-                    task.updated_at = now
+                    task_changed = True
                 if "due_date" in changed_field_names:
                     task.due_date = commitment.due_date_value
+                    task_changed = True
+                if (
+                    restores_item
+                    or "promisor" in changed_field_names
+                    or "recipient" in changed_field_names
+                    or "item" in changed_field_names
+                ) and _sync_generated_task_title(task, commitment):
+                    task_changed = True
+                if task_changed:
                     task.updated_at = now
 
             session.flush()
@@ -1094,9 +1145,19 @@ class MemoryService:
             task = repo.get_tasks_for_commitments(session, user_id, [commitment.id]).get(
                 commitment.id
             )
-            if task is not None and "due_date" in corrected_field_names:
-                task.due_date = commitment.due_date_value
-                task.updated_at = now
+            if task is not None:
+                task_changed = False
+                if "due_date" in corrected_field_names:
+                    task.due_date = commitment.due_date_value
+                    task_changed = True
+                if (
+                    "promisor" in corrected_field_names
+                    or "recipient" in corrected_field_names
+                    or "item" in corrected_field_names
+                ) and _sync_generated_task_title(task, commitment):
+                    task_changed = True
+                if task_changed:
+                    task.updated_at = now
 
             session.flush()
             repo.append_change_event(
@@ -1160,7 +1221,7 @@ class MemoryService:
                 affected_comm_ids,
             )
             max_revs = repo.get_max_field_revisions_batch(session, user_id, affected_comm_ids)
-            tasks_map: dict[UUID, Task] | None = None
+            tasks_map = repo.get_tasks_for_commitments(session, user_id, affected_comm_ids)
             affected_ids: list[UUID] = []
             commitment_event_payloads: list[tuple[UUID, int, dict[str, Any]]] = []
             pending_revocations: list[tuple[Commitment, str, CommitmentField, CommitmentField]] = []
@@ -1202,9 +1263,6 @@ class MemoryService:
                 for _commitment, _fname, _old_row, rev_row in pending_revocations:
                     session.add(rev_row)
                 session.flush()
-                need_tasks = any(fname == "due_date" for _, fname, _, _ in pending_revocations)
-                if need_tasks:
-                    tasks_map = repo.get_tasks_for_commitments(session, user_id, affected_comm_ids)
                 for commitment, fname, old_row, rev_row in pending_revocations:
                     old_row.superseded_by_id = rev_row.id
                     if fname == "promisor":
@@ -1216,7 +1274,7 @@ class MemoryService:
                     elif fname == "due_date":
                         commitment.due_date_value = None
                         commitment.due_date_status = "unsupported"
-                        task = tasks_map.get(commitment.id) if tasks_map is not None else None
+                        task = tasks_map.get(commitment.id)
                         if task is not None:
                             task.due_date = None
                             task.updated_at = now
@@ -1232,6 +1290,17 @@ class MemoryService:
                     if item_field is None or item_field.value_status != "supported":
                         commitment.support_status = "missing_required_evidence"
                         commitment.status = "unsupported"
+
+                task = tasks_map.get(commitment.id)
+                if task is not None:
+                    task_changed = False
+                    if commitment.support_status != "supported" and task.due_date is not None:
+                        task.due_date = None
+                        task_changed = True
+                    if _sync_generated_task_title(task, commitment):
+                        task_changed = True
+                    if task_changed:
+                        task.updated_at = now
 
                 commitment.version += 1
                 commitment.updated_at = now

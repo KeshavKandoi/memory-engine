@@ -299,6 +299,10 @@ class Task(Base):
             "status IN ('open', 'completed', 'cancelled')",
             name="ck_tasks_status",
         ),
+        CheckConstraint(
+            "title_source IN ('generated', 'user_label')",
+            name="ck_tasks_title_source",
+        ),
         Index("ix_tasks_user_status_due", "user_id", "status", "due_date"),
     )
 
@@ -306,6 +310,9 @@ class Task(Base):
     user_id: Mapped[str] = mapped_column(String(128), nullable=False)
     commitment_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
+    title_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default=text("'generated'")
+    )
     status: Mapped[str] = mapped_column(String(32), nullable=False, server_default=text("'open'"))
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

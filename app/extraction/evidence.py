@@ -11,6 +11,7 @@ from app.extraction.normalizer import (
 from app.extraction.rules import (
     ACTION_VERBS,
     EXPLICIT_COMMITMENT_CUE_RE,
+    GERUND_VERBS,
     STOP_ENTITY_WORDS,
     classify_non_commitment_clause,
     split_clauses,
@@ -25,7 +26,7 @@ _BARE_RELATIVE_DUE_RE = re.compile(
     r"^(?:today|tomorrow|day\s+after\s+tomorrow)$",
     re.IGNORECASE,
 )
-_ACTION_VERB_ONLY_RE = re.compile(rf"^(?:{ACTION_VERBS})$", re.IGNORECASE)
+_ACTION_VERB_ONLY_RE = re.compile(rf"^(?:{ACTION_VERBS}|{GERUND_VERBS})$", re.IGNORECASE)
 _SENTENCE_BOUNDARY_RE = re.compile(r"[.!?]\s+\S|\n\s*\S")
 _STOP_ITEM_WORDS = frozenset(
     {"i", "me", "my", "you", "your", "he", "she", "they", "it", "the", "a", "an", "to"}

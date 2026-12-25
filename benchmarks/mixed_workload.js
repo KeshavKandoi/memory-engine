@@ -332,7 +332,9 @@ function pruneRevokedState(st, revokedNoteId, affectedCommitmentIds, invalidated
       comm.originNoteId === revokedNoteId ||
       comm.fieldNoteIds.includes(revokedNoteId);
     if (isAffected) {
-      st.revokedCommitmentIds.add(comm.id);
+      if (comm.originNoteId === revokedNoteId) {
+        st.revokedCommitmentIds.add(comm.id);
+      }
     } else {
       remaining.push(comm);
     }
@@ -434,7 +436,7 @@ function runChangesCheck(headers, st) {
 function runBrief(headers, st) {
   const res = http.get(`${BASE_URL}/brief`, { headers, tags: { endpoint: "brief" } });
   const body = parseJsonSafe(res);
-  const checkRevoked = WORKLOAD_PROFILE !== "hot_user";
+  const checkRevoked = true;
   const validItems =
     res.status === 200 &&
     body !== null &&

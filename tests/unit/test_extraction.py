@@ -1214,3 +1214,111 @@ def test_unrelated_conditional_keywords_do_not_suppress_valid_commitments(
     assert cand.fields["recipient"].normalized_value == expected_rec
     assert cand.fields["item"].normalized_value == expected_item
     assert cand.fields["due_date"].normalized_value in {"2026-12-30", None}
+
+
+def test_gerund_commitments_positive_negative_and_model_evidence() -> None:
+    ref = date(2026, 12, 25)
+    positive_cases = [
+        (
+            "Action log: I committed to delivering Tenzin the latency breakdown by 6 January 2027.",
+            "Tenzin",
+            "delivering the latency breakdown",
+            "2027-01-06",
+        ),
+        (
+            "I committed to delivering Priya the report.",
+            "Priya",
+            "delivering the report",
+            None,
+        ),
+        (
+            "I committed to delivering the report to Priya.",
+            "Priya",
+            "delivering the report",
+            None,
+        ),
+        (
+            "I committed to sending the proposal to Priya by 2027-01-10.",
+            "Priya",
+            "sending the proposal",
+            "2027-01-10",
+        ),
+        (
+            "I agreed to send the proposal to Priya by 2027-01-10.",
+            "Priya",
+            "send the proposal",
+            "2027-01-10",
+        ),
+        (
+            "I will deliver the document to Priya by 28 December 2026.",
+            "Priya",
+            "deliver the document",
+            "2026-12-28",
+        ),
+        (
+            'He said "hello." I committed to delivering Priya the report by 2027-01-10.',
+            "Priya",
+            "delivering the report",
+            "2027-01-10",
+        ),
+    ]
+    router = AdaptiveExtractionRouter(OllamaExtractorClient(Settings(ollama_enabled=False)))
+    for note, exp_rec, exp_item, exp_due in positive_cases:
+        out = router.extract(content=note, reference_date=ref, mode="rules")
+        assert len(out.candidates) == 1, f"Expected 1 candidate for: {note}"
+        cand = out.candidates[0]
+        assert cand.fields["recipient"].normalized_value == exp_rec
+        assert cand.fields["item"].normalized_value == exp_item
+        assert cand.fields["due_date"].normalized_value == exp_due
+        assert out.surviving_error_count == 0
+
+    negative_cases = [
+        "Assuming stakeholders agree, I committed to delivering Priya the report by 2027-01-10.",
+        "Maybe I committed to delivering Priya the report.",
+        'She said: "I committed to delivering Priya the report."',
+        '"I committed to delivering Priya the report."',
+        '"I promised Priya the roadmap."',
+    ]
+    for note in negative_cases:
+        out = router.extract(content=note, reference_date=ref, mode="rules")
+        assert out.candidates == (), f"Expected no candidate for: {note}"
+
+    gerund_note = "I committed to delivering Priya the report."
+    item_s = gerund_note.index("the report")
+    item_e = item_s + len("the report")
+    prefix = gerund_note[:item_s]
+    ok_ev = validate_field_evidence(
+        field_name="item",
+        content=gerund_note,
+        reference_date=ref,
+        span_start=item_s,
+        span_end=item_e,
+        proposed_value="delivering the report",
+        clause_prefix_text=prefix,
+    )
+    assert ok_ev.valid is True
+    assert ok_ev.normalized_value == "delivering the report"
+
+    wrong_verb_ev = validate_field_evidence(
+        field_name="item",
+        content=gerund_note,
+        reference_date=ref,
+        span_start=item_s,
+        span_end=item_e,
+        proposed_value="sending the report",
+        clause_prefix_text=prefix,
+    )
+    assert wrong_verb_ev.valid is False
+    assert wrong_verb_ev.error == "item_not_supported_by_span"
+
+    base_verb_ev = validate_field_evidence(
+        field_name="item",
+        content=gerund_note,
+        reference_date=ref,
+        span_start=item_s,
+        span_end=item_e,
+        proposed_value="deliver the report",
+        clause_prefix_text=prefix,
+    )
+    assert base_verb_ev.valid is False
+    assert base_verb_ev.error == "item_not_supported_by_span"

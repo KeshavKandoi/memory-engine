@@ -251,13 +251,29 @@ class ConfirmCandidateRequest(TextRequest):
         json_schema_extra={"example": {"task_title": "Send roadmap to Priya"}},
     )
 
-    task_title: str | None = Field(default=None, min_length=1, max_length=500)
+    task_title: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=500,
+        description=(
+            "Optional customizable label for the follow-up task. "
+            "Treated as a user label, not a source-evidenced factual claim."
+        ),
+    )
+
+    @field_validator("task_title")
+    @classmethod
+    def validate_non_blank_title(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("task_title must not be blank")
+        return value
 
 
 class TaskResponse(BaseModel):
     id: UUID
     commitment_id: UUID
     title: str
+    title_source: Literal["generated", "user_label"] = "generated"
     status: Literal["open", "completed", "cancelled"]
     due_date: date | None
     created_at: datetime
