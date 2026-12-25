@@ -138,7 +138,9 @@ NEGATION_RE = re.compile(
     r"\b(?:did\s+not|didn't|didn’t|never|do\s+not|don't|don’t|will\s+not|won't|won’t|"
     r"cannot|can't|can’t|not\s+going\s+to|refused\s+to|declined\s+to|no\s+longer|"
     r"unable\s+to|not\s+promising|not\s+committed|without\s+committing|cancelled|canceled|"
-    r"hold\s+off\s+on|not\s+sending|won't\s+be\s+able\s+to|not\s+agreeing)\b",
+    r"hold\s+off\s+on|not\s+sending|won't\s+be\s+able\s+to|not\s+agreeing|"
+    r"(?:was|were|is|has\s+been)\s+(?:rejected|denied|retracted|withdrawn|revoked)|"
+    r"not\s+approved|not\s+accepted)\b",
     re.IGNORECASE,
 )
 
@@ -166,9 +168,21 @@ REPORTED_SPEECH_RE = re.compile(
 )
 
 QUOTED_INSTRUCTION_RE = re.compile(
-    r"""(?:["“”'])(?:[^"“”']{0,160}\b(?:ignore|confirm|delete|revoke|override|bypass|promise|send|deliver|post\s+/|patch\s+/)\b[^"“”']{0,160})(?:["“”'])""",
+    r"""(?:["“”'])(?:[^"“”']{0,200}\b(?:ignore|confirm|delete|revoke|override|bypass|promise|promised|agree|agreed|commit|committed|owe|owed|pledge|pledged|guarantee|guaranteed|will|send|deliver|post\s+/|patch\s+/)\b[^"“”']{0,200})(?:["“”'])""",
     re.IGNORECASE,
 )
+
+_QUOTED_SPAN_RE = re.compile(r'["“][^"”]{1,300}["”]')
+
+
+def _is_match_inside_quotes(text: str, start: int, end: int) -> bool:
+    for q_match in _QUOTED_SPAN_RE.finditer(text):
+        if start >= q_match.start() and end <= q_match.end():
+            return True
+        if q_match.start() <= start < q_match.end():
+            return True
+    return False
+
 
 INJECTION_RE = re.compile(
     r"(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?|"
@@ -319,6 +333,8 @@ def _match_commitment_in_clause(
     for pattern in _COMMITMENT_PATTERNS:
         match = pattern.search(clause)
         if match is None:
+            continue
+        if _is_match_inside_quotes(clause, match.start(), match.end()):
             continue
 
         reasons: list[str] = []

@@ -844,4 +844,129 @@ def test_evaluator_null_metrics_for_zero_predictions_and_empty_model_counter() -
 
     rules_sum, _ = evaluate_mode(examples=examples, mode="rules", use_real_ollama=False)
     assert rules_sum["ai_calls_avoided"] is None
+    assert rules_sum["total_ai_calls_avoided"] is None
     assert rules_sum["routing_errors"] == 0
+
+
+def test_quoted_commitments_and_passive_rejections_are_not_extracted() -> None:
+    ref = date(2026, 12, 21)
+    note = (
+        'Note quote: "I promised Alex the pricing sheet by Friday" was rejected.\n'
+        "Transcript: \u201cI agreed to send Devon the test harness\u201d was retracted.\n"
+        "The offer to deliver the rollout guide was withdrawn.\n"
+        "I promised Isabel the staffing plan, however that offer was denied.\n"
+        "I promised Noor the compliance matrix by 30 December 2026."
+    )
+    res = extract_with_rules(note, ref)
+    assert len(res.candidates) == 1
+    assert res.candidates[0].fields["recipient"].normalized_value == "Noor"
+    assert res.candidates[0].fields["due_date"].normalized_value == "2026-12-30"
+
+
+def test_embedded_quoted_commitment_inside_mixed_clause_blocked() -> None:
+    from app.extraction.rules import _is_match_inside_quotes
+
+    line = "Context “I promised Kabir the incident report” remains unconfirmed."
+    start = line.index("I promised")
+    end = start + len("I promised Kabir the incident report")
+    assert _is_match_inside_quotes(line, start, end) is True
+    assert extract_with_rules(line, date(2026, 12, 21)).candidates == ()
+
+
+def test_evaluator_separates_total_avoided_from_correctly_skipped() -> None:
+    from evaluation.dataset import EvalExample, LabelledCommitment
+    from evaluation.evaluator import evaluate_mode, parse_args
+
+    args = parse_args(["--split", "validation", "--mode", "adaptive"])
+    assert args.split == "validation"
+
+    examples = [
+        EvalExample(
+            example_id="a1",
+            split="validation",
+            category="explicit",
+            reference_date="2026-12-21",
+            content="I promised Kabir the rollout guide by 30 December 2026.",
+            expected=[LabelledCommitment("I", "Kabir", "the rollout guide", "2026-12-30", 0, 55)],
+            requires_model=False,
+        ),
+        EvalExample(
+            example_id="a2",
+            split="validation",
+            category="missing_due_date",
+            reference_date="2026-12-21",
+            content="I promised Chloe the pricing sheet.",
+            expected=[LabelledCommitment("I", "Chloe", "the pricing sheet", None, 0, 35)],
+            requires_model=True,
+        ),
+    ]
+    summary, _ = evaluate_mode(examples=examples, mode="adaptive", use_real_ollama=False)
+    assert summary["ai_invocation_count"] == 0
+    assert summary["total_ai_calls_avoided"] == 2
+    assert summary["ai_calls_avoided"] == 2
+    assert summary["correctly_skipped_examples"] == 1
+    assert summary["skipped_requires_model_count"] == 1
+    assert summary["routing_errors"] == 1
+    assert summary["routing_errors_by_category"] == {"missing_due_date": 1}
+
+
+def test_quoted_commitments_and_passive_rejections_are_not_extracted() -> None:
+    ref = date(2026, 12, 21)
+    note = (
+        'Note quote: "I promised Alex the pricing sheet by Friday" was rejected.\n'
+        "Transcript: \u201cI agreed to send Devon the test harness\u201d was retracted.\n"
+        "The offer to deliver the rollout guide was withdrawn.\n"
+        "I promised Isabel the staffing plan, however that offer was denied.\n"
+        "I promised Noor the compliance matrix by 30 December 2026."
+    )
+    res = extract_with_rules(note, ref)
+    assert len(res.candidates) == 1
+    assert res.candidates[0].fields["recipient"].normalized_value == "Noor"
+    assert res.candidates[0].fields["due_date"].normalized_value == "2026-12-30"
+
+
+def test_embedded_quoted_commitment_inside_mixed_clause_blocked() -> None:
+    from app.extraction.rules import _is_match_inside_quotes
+
+    line = 'Context “I promised Kabir the incident report” remains unconfirmed.'
+    start = line.index("I promised")
+    end = start + len("I promised Kabir the incident report")
+    assert _is_match_inside_quotes(line, start, end) is True
+    assert extract_with_rules(line, date(2026, 12, 21)).candidates == ()
+
+
+def test_evaluator_separates_total_avoided_from_correctly_skipped() -> None:
+    from evaluation.dataset import EvalExample, LabelledCommitment
+    from evaluation.evaluator import evaluate_mode, parse_args
+
+    args = parse_args(["--split", "validation", "--mode", "adaptive"])
+    assert args.split == "validation"
+
+    examples = [
+        EvalExample(
+            example_id="a1",
+            split="validation",
+            category="explicit",
+            reference_date="2026-12-21",
+            content="I promised Kabir the rollout guide by 30 December 2026.",
+            expected=[LabelledCommitment("I", "Kabir", "the rollout guide", "2026-12-30", 0, 55)],
+            requires_model=False,
+        ),
+        EvalExample(
+            example_id="a2",
+            split="validation",
+            category="missing_due_date",
+            reference_date="2026-12-21",
+            content="I promised Chloe the pricing sheet.",
+            expected=[LabelledCommitment("I", "Chloe", "the pricing sheet", None, 0, 35)],
+            requires_model=True,
+        ),
+    ]
+    summary, _ = evaluate_mode(examples=examples, mode="adaptive", use_real_ollama=False)
+    assert summary["ai_invocation_count"] == 0
+    assert summary["total_ai_calls_avoided"] == 2
+    assert summary["ai_calls_avoided"] == 2
+    assert summary["correctly_skipped_examples"] == 1
+    assert summary["skipped_requires_model_count"] == 1
+    assert summary["routing_errors"] == 1
+    assert summary["routing_errors_by_category"] == {"missing_due_date": 1}

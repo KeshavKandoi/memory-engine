@@ -225,8 +225,8 @@ def evaluate_mode(
     rule_resolved = 0
     ai_fallbacks = 0
     ai_invocations = 0
-    ai_calls_avoided = 0
     correctly_skipped = 0
+    skipped_requires_model = 0
     routing_errors = 0
     routing_errors_by_category: dict[str, int] = {}
     empty_model_outputs = 0
@@ -269,14 +269,13 @@ def evaluate_mode(
         else:
             rule_resolved += 1
             if ex.requires_model:
+                skipped_requires_model += 1
                 routing_errors += 1
                 routing_errors_by_category[ex.category] = (
                     routing_errors_by_category.get(ex.category, 0) + 1
                 )
             else:
                 correctly_skipped += 1
-                if mode == "adaptive":
-                    ai_calls_avoided += 1
 
         raw_model_errors += outcome.raw_model_error_count
         for r_key, r_cnt in outcome.raw_errors_by_reason.items():
@@ -436,8 +435,10 @@ def evaluate_mode(
         "rule_resolution_rate": round(rule_resolved / len(examples), 4) if examples else 0.0,
         "ai_fallback_rate": round(ai_fallbacks / len(examples), 4) if examples else 0.0,
         "ai_invocation_count": ai_invocations,
-        "ai_calls_avoided": ai_calls_avoided if mode == "adaptive" else None,
+        "total_ai_calls_avoided": (len(examples) - ai_invocations if mode == "adaptive" else None),
+        "ai_calls_avoided": (len(examples) - ai_invocations if mode == "adaptive" else None),
         "correctly_skipped_examples": correctly_skipped,
+        "skipped_requires_model_count": skipped_requires_model if mode == "adaptive" else 0,
         "routing_errors": routing_errors if mode == "adaptive" else 0,
         "routing_errors_by_category": routing_errors_by_category if mode == "adaptive" else {},
         "requires_model_missed_count": routing_errors,
@@ -493,7 +494,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dataset", type=Path, default=None)
     parser.add_argument(
         "--split",
-        choices=("dev", "held_out", "independent", "all"),
+        choices=("dev", "held_out", "independent", "validation", "all"),
         default="held_out",
     )
     parser.add_argument("--sample-size", type=int, default=None)
