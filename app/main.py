@@ -1,3 +1,6 @@
+from collections.abc import Sequence
+from typing import Any
+
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -10,6 +13,32 @@ from app.exceptions import DomainError
 from app.extraction.ollama_client import OllamaExtractorClient
 from app.extraction.router import AdaptiveExtractionRouter
 from app.services.memory_service import MemoryService
+
+
+def _sanitize_validation_errors(errors: Sequence[Any]) -> list[dict[str, Any]]:
+    sanitized: list[dict[str, Any]] = []
+    for err in errors:
+        if not isinstance(err, dict):
+            continue
+        loc = [part if isinstance(part, (str, int)) else str(part) for part in err.get("loc", ())]
+        item: dict[str, Any] = {
+            "type": str(err.get("type", "validation_error")),
+            "loc": loc,
+            "msg": str(err.get("msg", "Invalid request value")),
+        }
+        raw_ctx = err.get("ctx")
+        if isinstance(raw_ctx, dict):
+            safe_ctx = {
+                str(key): value
+                for key, value in raw_ctx.items()
+                if key != "error"
+                and not isinstance(value, BaseException)
+                and isinstance(value, (str, int, float, bool, type(None)))
+            }
+            if safe_ctx:
+                item["ctx"] = safe_ctx
+        sanitized.append(item)
+    return sanitized
 
 
 def create_app(
@@ -68,7 +97,7 @@ def create_app(
             content={
                 "code": "request_validation_error",
                 "message": "Request payload or parameters failed validation",
-                "details": {"errors": exc.errors()},
+                "details": {"errors": _sanitize_validation_errors(exc.errors())},
             },
         )
 

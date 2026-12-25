@@ -216,3 +216,172 @@ def test_multilingual_unicode_and_bad_json(client: TestClient) -> None:
         headers={**user_headers("alice"), "Content-Type": "application/json"},
     )
     assert bad_json.status_code == 422
+
+
+def test_custom_validation_errors_serialize_safely_without_mutating_state(
+    client: TestClient,
+) -> None:
+    bundle = extract_and_confirm(
+        client,
+        "alice",
+        "I promised Priya the roadmap by 24 December.",
+        "sec-val-state-1",
+    )
+    comm_id = bundle["confirm"]["commitment"]["id"]
+    corr_note = client.post(
+        "/notes",
+        json={"content": "Moved to 28 December."},
+        headers=user_headers("alice"),
+    ).json()
+
+    before_comm = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    before_events = client.get("/changes?limit=100", headers=user_headers("alice")).json()["events"]
+
+    responses = [
+        client.post(
+            f"/commitments/{comm_id}/corrections",
+            json={
+                "source_note_id": corr_note["id"],
+                "expected_version": 1,
+                "corrected_fields": [
+                    {
+                        "field_name": "due_date",
+                        "value": "2026-12-28",
+                        "span_start": 12,
+                        "span_end": 5,
+                    }
+                ],
+            },
+            headers=user_headers("alice"),
+        ),
+        client.post(
+            f"/commitments/{comm_id}/corrections",
+            json={
+                "source_note_id": corr_note["id"],
+                "expected_version": 1,
+                "corrected_fields": [
+                    {
+                        "field_name": "due_date",
+                        "value": "2026-12-28",
+                        "span_start": 9,
+                        "span_end": 20,
+                    },
+                    {
+                        "field_name": "due_date",
+                        "value": "2026-12-29",
+                        "span_start": 9,
+                        "span_end": 20,
+                    },
+                ],
+            },
+            headers=user_headers("alice"),
+        ),
+        client.patch(
+            f"/commitments/{comm_id}",
+            json={},
+            headers=user_headers("alice", **{"If-Match": '"1"'}),
+        ),
+        client.patch(
+            f"/commitments/{comm_id}",
+            json={
+                "field_updates": [
+                    {
+                        "field_name": "item",
+                        "value": "sensitive-marker-value",
+                        "source_note_id": corr_note["id"],
+                        "span_start": 8,
+                        "span_end": 8,
+                    }
+                ]
+            },
+            headers=user_headers("alice", **{"If-Match": '"1"'}),
+        ),
+        client.patch(
+            f"/commitments/{comm_id}",
+            json={
+                "field_updates": [
+                    {
+                        "field_name": "item",
+                        "value": "Moved",
+                        "source_note_id": corr_note["id"],
+                        "span_start": 0,
+                        "span_end": 5,
+                    },
+                    {
+                        "field_name": "item",
+                        "value": "December",
+                        "source_note_id": corr_note["id"],
+                        "span_start": 12,
+                        "span_end": 20,
+                    },
+                ]
+            },
+            headers=user_headers("alice", **{"If-Match": '"1"'}),
+        ),
+    ]
+
+    for resp in responses:
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["code"] == "request_validation_error"
+        assert body["message"] == "Request payload or parameters failed validation"
+        errors = body["details"]["errors"]
+        assert isinstance(errors, list) and errors
+        for err in errors:
+            assert set(err.keys()).issubset({"type", "loc", "msg", "ctx"})
+            assert "input" not in err
+            if "ctx" in err:
+                assert "error" not in err["ctx"]
+        assert "sensitive-marker-value" not in resp.text
+
+    after_comm = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    after_events = client.get("/changes?limit=100", headers=user_headers("alice")).json()["events"]
+    assert after_comm["version"] == before_comm["version"]
+    assert after_comm["due_date"] == before_comm["due_date"]
+    assert after_comm["item"] == before_comm["item"]
+    assert after_comm["revisions"] == before_comm["revisions"]
+    assert after_comm["task"] == before_comm["task"]
+    assert len(after_events) == len(before_events)
+
+
+def test_validation_handler_strips_non_serializable_ctx_and_input(client: TestClient) -> None:
+    resp = client.post(
+        "/notes",
+        content=b'{"content":"secret-note-payload","extra":123}',
+        headers={**user_headers("alice"), "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["code"] == "request_validation_error"
+    assert "secret-note-payload" not in resp.text
+    for err in body["details"]["errors"]:
+        assert "input" not in err
+        assert "ctx" not in err or "error" not in err["ctx"]
+
+
+def test_direct_validation_error_with_custom_exception_object() -> None:
+    from app.main import _sanitize_validation_errors
+
+    sanitized = _sanitize_validation_errors(
+        [
+            {
+                "type": "value_error",
+                "loc": ("body", "corrected_fields", 0),
+                "msg": "Value error, span_end must be greater than span_start",
+                "input": {"secret": "do-not-expose"},
+                "ctx": {
+                    "error": ValueError("internal stack detail"),
+                    "limit_value": 1,
+                    "nested": {"bad": object()},
+                },
+            }
+        ]
+    )
+    assert sanitized == [
+        {
+            "type": "value_error",
+            "loc": ["body", "corrected_fields", 0],
+            "msg": "Value error, span_end must be greater than span_start",
+            "ctx": {"limit_value": 1},
+        }
+    ]
