@@ -13,6 +13,7 @@ from app.extraction.rules import (
     EXPLICIT_COMMITMENT_CUE_RE,
     STOP_ENTITY_WORDS,
     classify_non_commitment_clause,
+    split_clauses,
 )
 from app.extraction.types import CandidateProposal, FieldName, FieldProposal
 
@@ -273,6 +274,13 @@ def validate_candidate_detailed(
         )
 
     non_commitment_class, _ = classify_non_commitment_clause(span_text)
+    if non_commitment_class is None:
+        for c_start, c_end, c_text in split_clauses(content):
+            if c_start < candidate.span_end and candidate.span_start < c_end:
+                enclosing_class, _ = classify_non_commitment_clause(c_text)
+                if enclosing_class is not None:
+                    non_commitment_class = enclosing_class
+                    break
     if non_commitment_class is not None:
         reason_map = {
             "negated": "negation_context",

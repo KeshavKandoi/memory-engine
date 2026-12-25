@@ -4,7 +4,7 @@ from datetime import date
 from app.extraction.evidence import validate_candidate_detailed, validate_span_bounds
 from app.extraction.ollama_client import OllamaExtractorClient
 from app.extraction.reconciler import reconcile_candidates_detailed
-from app.extraction.rules import classify_non_commitment_clause, extract_with_rules
+from app.extraction.rules import classify_non_commitment_clause, extract_with_rules, split_clauses
 from app.extraction.types import (
     CandidateProposal,
     ExtractionMode,
@@ -44,6 +44,13 @@ def _count_surviving_errors(
             continue
         span_text = content[cand.span_start : cand.span_end]
         non_comm, _ = classify_non_commitment_clause(span_text)
+        if non_comm is None:
+            for c_start, c_end, c_text in split_clauses(content):
+                if c_start < cand.span_end and cand.span_start < c_end:
+                    enc_class, _ = classify_non_commitment_clause(c_text)
+                    if enc_class is not None:
+                        non_comm = enc_class
+                        break
         if non_comm is not None:
             errors += 1
             continue

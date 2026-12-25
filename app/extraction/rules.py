@@ -153,11 +153,357 @@ UNCERTAINTY_RE = re.compile(
     re.IGNORECASE,
 )
 
-CONDITIONAL_RE = re.compile(
-    r"\b(?:if\s+we|if\s+i|if\s+they|only\s+if|unless|except\s+if|provided\s+that|"
-    r"assuming\s+that|assuming\s+we|as\s+long\s+as|depending\s+on|once\s+we\s+get)\b",
+_QUOTED_TITLE_MODIFIER_RE = re.compile(
+    r"""(?:\b(?:the|a|an|this|that|these|those|my|our|your|their)\s+)["“][^"”]{1,120}["”](?=\s+(?:policy|doc|document|report|memo|guide|slide|deck|section|chapter|brief|clause|banner|label|notice|template|note|notes|handbook|manual|draft|file|sheet|summary|review|faq|page|article|email|title|header|footnote|disclaimer|language|wording|plan|proposal|runbook|playbook|lemma|proof|rule|rules|item|items|form|checklist|matrix|spec|specification|update|presentation|paper|book|training|module|entry|post|message|ticket)\b)""",
     re.IGNORECASE,
 )
+
+_QUOTED_TITLE_NAMED_RE = re.compile(
+    r"""(?:\b(?:titled|called|named|entitled)\s+)["“][^"”]{1,120}["”]""",
+    re.IGNORECASE,
+)
+
+_NON_CONDITIONAL_TOPIC_PREVS = frozenset(
+    {
+        "on",
+        "about",
+        "regarding",
+        "concerning",
+        "titled",
+        "called",
+        "named",
+        "entitled",
+        "discusses",
+        "discussing",
+        "covers",
+        "covering",
+        "explains",
+        "explaining",
+        "word",
+        "phrase",
+        "term",
+        "keyword",
+        "operator",
+        "conjunction",
+    }
+)
+
+_ASSUMING_EXCLUDED_PREVS = _NON_CONDITIONAL_TOPIC_PREVS | frozenset(
+    {
+        "of",
+        "for",
+        "by",
+        "in",
+        "from",
+        "into",
+        "without",
+        "after",
+        "before",
+        "while",
+        "when",
+        "the",
+        "a",
+        "an",
+        "this",
+        "that",
+        "these",
+        "those",
+        "my",
+        "our",
+        "your",
+        "their",
+        "all",
+        "any",
+    }
+)
+
+_DETERMINER_OR_TOPIC_PREVS = _NON_CONDITIONAL_TOPIC_PREVS | frozenset(
+    {
+        "of",
+        "for",
+        "the",
+        "a",
+        "an",
+        "this",
+        "that",
+        "these",
+        "those",
+        "my",
+        "our",
+        "your",
+        "their",
+        "all",
+        "any",
+    }
+)
+
+_PENDING_NOUN_HEADS = frozenset(
+    {
+        "report",
+        "reports",
+        "memo",
+        "memos",
+        "list",
+        "lists",
+        "queue",
+        "queues",
+        "backlog",
+        "item",
+        "items",
+        "request",
+        "requests",
+        "ticket",
+        "tickets",
+        "tracker",
+        "sheet",
+        "sheets",
+        "doc",
+        "docs",
+        "document",
+        "documents",
+        "summary",
+        "summaries",
+        "metric",
+        "metrics",
+        "dashboard",
+        "table",
+        "log",
+        "logs",
+        "count",
+        "counts",
+        "email",
+        "emails",
+        "note",
+        "notes",
+        "deck",
+        "slide",
+        "slides",
+        "file",
+        "files",
+        "form",
+        "forms",
+        "workflow",
+        "process",
+        "policy",
+        "guide",
+        "spec",
+        "section",
+        "stage",
+        "step",
+        "steps",
+        "record",
+        "records",
+        "entry",
+        "entries",
+        "task",
+        "tasks",
+        "data",
+        "brief",
+        "dossier",
+        "draft",
+    }
+)
+
+_IN_CASE_NOUN_HEADS = frozenset(
+    {
+        "study",
+        "studies",
+        "guide",
+        "book",
+        "manual",
+        "handbook",
+        "runbook",
+        "playbook",
+        "plan",
+        "drill",
+        "drills",
+        "file",
+        "folder",
+        "section",
+        "note",
+        "notes",
+        "form",
+        "format",
+    }
+)
+
+_IFF_NOUN_HEADS = frozenset(
+    {
+        "statement",
+        "statements",
+        "clause",
+        "clauses",
+        "condition",
+        "conditions",
+        "rule",
+        "rules",
+        "proof",
+        "proofs",
+        "logic",
+    }
+)
+
+_AS_LONG_AS_COMPARATIVE_PREVS = frozenset(
+    {"twice", "half", "nearly", "almost", "equally", "roughly", "approximately"}
+)
+
+_LENGTH_UNIT_AFTER_RE = re.compile(
+    r"^\s+(?:around|about|roughly|at\s+least|at\s+most|up\s+to)?\s*"
+    r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+"
+    r"(?:pages?|lines?|words?|characters?|bytes?|hours?|minutes?|seconds?|days?|weeks?|months?|years?|slides?|paragraphs?|sections?)\b",
+    re.IGNORECASE,
+)
+
+_PREV_WORD_RE = re.compile(r"([A-Za-z'’]+)\s+$")
+_NEXT_WORD_RE = re.compile(r"^\s+([A-Za-z'’]+)")
+
+_CONDITIONAL_MARKER_RE = re.compile(
+    r"\b(?:"
+    r"(?P<iff>if\s+and\s+only\s+if)|"
+    r"(?P<only_if>only\s+if|except\s+if)|"
+    r"(?P<unless>unless)|"
+    r"(?P<provided_that>provided\s+that)|"
+    r"(?P<assuming>assuming)|"
+    r"(?P<subject_to>subject\s+to)|"
+    r"(?P<pending_approval>pending\s+(?:[A-Za-z'’\-]+\s+){0,2}"
+    r"(?:approvals?|sign[\s-]?offs?|reviews?|confirmations?|clearances?|authorizations?|consent|funding|green[\s-]?light))|"
+    r"(?P<in_case>in\s+case)|"
+    r"(?P<as_long_as>as\s+long\s+as)|"
+    r"(?P<contingent>contingent\s+(?:upon|on))|"
+    r"(?P<depending_on>depending\s+on)|"
+    r"(?P<event_or_condition>in\s+the\s+event\s+(?:that|of)|on\s+(?:the\s+)?condition\s+that|once\s+we\s+get)|"
+    r"(?P<if_clause>if\s+(?:we|i|they|he|she|it|there|you|the|our|my|your|their|this|that|an?|no|all|both|"
+    r"approval|approvals|funding|budget|legal|finance|security|qa|tests?|management|leadership|client|vendor|board|team))"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_LEAD_IN_IF_RE = re.compile(r"^\s*if\s+[^,]+,", re.IGNORECASE)
+_LEAD_IN_PROVIDED_RE = re.compile(
+    r"^\s*provided\s+(?!by\b|to\b|for\b|with\b|in\b|from\b|at\b|as\b)[^,]+,",
+    re.IGNORECASE,
+)
+_TRAILING_PROVIDED_RE = re.compile(
+    r",\s*provided\s+(?:that\b|we\b|i\b|they\b|he\b|she\b|it\b|you\b|there\b|"
+    r"approvals?\b|funding\b|budget\b|legal\b|finance\b|security\b|qa\b|tests?\b|no\b)",
+    re.IGNORECASE,
+)
+_COMMA_IF_RE = re.compile(r",\s*if\s+(?!ever\b)", re.IGNORECASE)
+
+
+def _prev_word(text: str, start: int) -> str | None:
+    if start <= 0:
+        return None
+    before = text[:start]
+    if before[-1] in ",;:(—–-":
+        return None
+    match = _PREV_WORD_RE.search(before)
+    return match.group(1).casefold() if match else None
+
+
+def _next_word(text: str, end: int) -> str | None:
+    if end >= len(text):
+        return None
+    match = _NEXT_WORD_RE.match(text[end:])
+    return match.group(1).casefold() if match else None
+
+
+def _strip_quoted_titles(text: str) -> str:
+    def _mask_span(match: re.Match[str], quote_only: bool = False) -> str:
+        raw = match.group(0)
+        if not quote_only:
+            return " " * len(raw)
+        q_idx = raw.find('"')
+        if q_idx == -1:
+            q_idx = raw.find("“")
+        if q_idx == -1:
+            return raw
+        return raw[:q_idx] + (" " * (len(raw) - q_idx))
+
+    cleaned = _QUOTED_TITLE_MODIFIER_RE.sub(lambda m: _mask_span(m, quote_only=True), text)
+    cleaned = _QUOTED_TITLE_NAMED_RE.sub(lambda m: _mask_span(m, quote_only=True), cleaned)
+    return cleaned
+
+
+def is_conditional_clause(text: str) -> bool:
+    cleaned = _strip_quoted_titles(text)
+    if _LEAD_IN_IF_RE.search(cleaned):
+        return True
+    if _LEAD_IN_PROVIDED_RE.search(cleaned):
+        return True
+    if _TRAILING_PROVIDED_RE.search(cleaned):
+        return True
+    if _COMMA_IF_RE.search(cleaned):
+        return True
+
+    for match in _CONDITIONAL_MARKER_RE.finditer(cleaned):
+        start, end = match.start(), match.end()
+        if start > 0 and cleaned[start - 1] == "-":
+            continue
+        if end < len(cleaned) and cleaned[end] == "-":
+            continue
+        prev = _prev_word(cleaned, start)
+        nxt = _next_word(cleaned, end)
+        kind = match.lastgroup
+
+        if kind == "assuming":
+            if prev in _ASSUMING_EXCLUDED_PREVS:
+                continue
+            return True
+        if kind == "subject_to":
+            if prev in _DETERMINER_OR_TOPIC_PREVS:
+                continue
+            return True
+        if kind == "pending_approval":
+            if prev in _DETERMINER_OR_TOPIC_PREVS:
+                continue
+            if nxt in _PENDING_NOUN_HEADS:
+                continue
+            return True
+        if kind == "in_case":
+            if prev in _NON_CONDITIONAL_TOPIC_PREVS or prev == "of":
+                continue
+            if (
+                prev in {"the", "a", "an", "this", "that", "my", "our", "your", "their"}
+                and nxt in _IN_CASE_NOUN_HEADS
+            ):
+                continue
+            return True
+        if kind == "as_long_as":
+            if prev in _NON_CONDITIONAL_TOPIC_PREVS or prev in _AS_LONG_AS_COMPARATIVE_PREVS:
+                continue
+            if _LENGTH_UNIT_AFTER_RE.match(cleaned[end:]):
+                continue
+            return True
+        if kind == "unless":
+            if prev in _NON_CONDITIONAL_TOPIC_PREVS:
+                continue
+            return True
+        if kind == "contingent":
+            if prev in _DETERMINER_OR_TOPIC_PREVS:
+                continue
+            return True
+        if kind == "depending_on":
+            if prev in _NON_CONDITIONAL_TOPIC_PREVS:
+                continue
+            return True
+        if kind == "iff":
+            if prev in _NON_CONDITIONAL_TOPIC_PREVS:
+                continue
+            if prev == "of" and nxt in _IFF_NOUN_HEADS:
+                continue
+            return True
+        if kind == "provided_that":
+            if prev in _NON_CONDITIONAL_TOPIC_PREVS:
+                continue
+            return True
+        if kind == "if_clause":
+            if prev in {"even", "as", "what"}:
+                continue
+            return True
+        return True
+    return False
+
 
 REPORTED_SPEECH_RE = re.compile(
     r"\b(?:he\s+said|she\s+said|they\s+said|he\s+promised|she\s+promised|they\s+promised|"
@@ -255,7 +601,7 @@ def classify_non_commitment_clause(text: str) -> tuple[str | None, tuple[str, ..
         return "negated", reasons
     if REPORTED_SPEECH_RE.search(stripped):
         return "reported_speech", ("REPORTED_SPEECH_IGNORED",)
-    if CONDITIONAL_RE.search(stripped):
+    if is_conditional_clause(stripped):
         return "conditional", ("CONDITIONAL_CLAUSE",)
     if UNCERTAINTY_RE.search(stripped):
         return "uncertain", ("UNCERTAIN_CLAUSE",)
@@ -272,7 +618,7 @@ def _trim_span(text: str, start: int, end: int) -> tuple[int, int]:
     return start, end
 
 
-def _split_clauses(text: str) -> list[tuple[int, int, str]]:
+def split_clauses(text: str) -> list[tuple[int, int, str]]:
     clauses: list[tuple[int, int, str]] = []
     for sent_match in _SENTENCE_SPLIT_RE.finditer(text):
         sent_start, sent_end = _trim_span(text, sent_match.start(), sent_match.end())
@@ -329,7 +675,7 @@ def _match_commitment_in_clause(
     clause_end: int,
     reference_date: date,
 ) -> tuple[CandidateProposal | None, list[str]]:
-    clause = text[clause_start:clause_end]
+    clause = text[clause_start:clause_end].rstrip(" \t\r\n,")
     for pattern in _COMMITMENT_PATTERNS:
         match = pattern.search(clause)
         if match is None:
@@ -509,7 +855,7 @@ def _match_commitment_in_clause(
 
 
 def extract_with_rules(text: str, reference_date: date) -> RuleExtractionResult:
-    clauses = _split_clauses(text)
+    clauses = split_clauses(text)
     candidates: list[CandidateProposal] = []
     assessments: list[ClauseAssessment] = []
     routing_reasons: list[str] = []

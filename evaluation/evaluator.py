@@ -494,7 +494,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dataset", type=Path, default=None)
     parser.add_argument(
         "--split",
-        choices=("dev", "held_out", "independent", "validation", "all"),
+        choices=("dev", "held_out", "independent", "validation", "conditional_audit", "all"),
         default="held_out",
     )
     parser.add_argument("--sample-size", type=int, default=None)

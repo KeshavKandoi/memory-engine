@@ -910,63 +910,307 @@ def test_evaluator_separates_total_avoided_from_correctly_skipped() -> None:
     assert summary["routing_errors_by_category"] == {"missing_due_date": 1}
 
 
-def test_quoted_commitments_and_passive_rejections_are_not_extracted() -> None:
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Assuming budget clears, I will send Priya the deck by 30 December 2026.",
+        "I promised Priya the roadmap by 30 December 2026 assuming no delays.",
+        "Provided that legal approves, I will deliver the contract by 30 December 2026.",
+        "I agreed to send Ram the report by 30 December 2026, provided finance signs off.",
+        "Subject to board review, I will share the forecast by 30 December 2026.",
+        "I promised Priya the rollout plan by 30 December 2026 subject to QA approval.",
+        "Pending approval, I will send the updated terms by 30 December 2026.",
+        "I committed to sending Priya the invoice by 30 December 2026 pending approvals.",
+        "I agreed to share the draft by 30 December 2026, pending legal sign-off.",
+        "In case the demo slips, I will send Priya the backup deck by 30 December 2026.",
+        "I will deliver the fallback notes by 30 December 2026 in case leadership asks.",
+        "As long as tests pass, I will ship the patch by 30 December 2026.",
+        "I promised Ram the summary by 30 December 2026 as long as data arrives.",
+        "Unless security objects, I will publish the advisory by 30 December 2026.",
+        "I will send Priya the spec by 30 December 2026 unless the client cancels.",
+        "Contingent upon executive sign-off, I will share the budget by 30 December 2026.",
+        "I promised Priya the prototype by 30 December 2026 contingent on funding.",
+        "Depending on final metrics, I will send Ram the memo by 30 December 2026.",
+        "I agreed to deliver the schedule by 30 December 2026 depending on vendor capacity.",
+        "If and only if QA clears the build, I will send the release notes by 30 December 2026.",
+        "I will upload the package by 30 December 2026 if and only if compliance approves.",
+        "If leadership agrees, I will send Priya the proposal by 30 December 2026.",
+        "I will send Priya the proposal by 30 December 2026 if the client confirms.",
+        "I promised Priya the roadmap by 30 December 2026 (pending approval).",
+        "I promised Priya the roadmap by 30 December 2026 — subject to review.",
+    ],
+)
+def test_conditional_markers_rejected_by_rules(note: str) -> None:
+    res = extract_with_rules(note, date(2026, 12, 21))
+    assert res.candidates == (), f"Expected no candidate for conditional note: {note}"
+    assert "UNCOVERED_CLAUSE" not in res.routing_reasons
+    assert any(a.classification == "conditional" for a in res.assessments)
+
+
+def test_conditional_policy_enforced_by_ai_evidence_validation_and_truncated_spans() -> None:
+    import json
+
     ref = date(2026, 12, 21)
-    note = (
-        'Note quote: "I promised Alex the pricing sheet by Friday" was rejected.\n'
-        "Transcript: \u201cI agreed to send Devon the test harness\u201d was retracted.\n"
-        "The offer to deliver the rollout guide was withdrawn.\n"
-        "I promised Isabel the staffing plan, however that offer was denied.\n"
-        "I promised Noor the compliance matrix by 30 December 2026."
-    )
-    res = extract_with_rules(note, ref)
-    assert len(res.candidates) == 1
-    assert res.candidates[0].fields["recipient"].normalized_value == "Noor"
-    assert res.candidates[0].fields["due_date"].normalized_value == "2026-12-30"
-
-
-def test_embedded_quoted_commitment_inside_mixed_clause_blocked() -> None:
-    from app.extraction.rules import _is_match_inside_quotes
-
-    line = 'Context “I promised Kabir the incident report” remains unconfirmed.'
-    start = line.index("I promised")
-    end = start + len("I promised Kabir the incident report")
-    assert _is_match_inside_quotes(line, start, end) is True
-    assert extract_with_rules(line, date(2026, 12, 21)).candidates == ()
-
-
-def test_evaluator_separates_total_avoided_from_correctly_skipped() -> None:
-    from evaluation.dataset import EvalExample, LabelledCommitment
-    from evaluation.evaluator import evaluate_mode, parse_args
-
-    args = parse_args(["--split", "validation", "--mode", "adaptive"])
-    assert args.split == "validation"
-
-    examples = [
-        EvalExample(
-            example_id="a1",
-            split="validation",
-            category="explicit",
-            reference_date="2026-12-21",
-            content="I promised Kabir the rollout guide by 30 December 2026.",
-            expected=[LabelledCommitment("I", "Kabir", "the rollout guide", "2026-12-30", 0, 55)],
-            requires_model=False,
+    cases = [
+        (
+            "Assuming approvals clear, "
+            "I gave Priya my word that the deck lands on 30 December 2026.",
+            "I gave Priya my word that the deck lands on 30 December 2026.",
+            "Priya",
+            "the deck",
+            "2026-12-30",
         ),
-        EvalExample(
-            example_id="a2",
-            split="validation",
-            category="missing_due_date",
-            reference_date="2026-12-21",
-            content="I promised Chloe the pricing sheet.",
-            expected=[LabelledCommitment("I", "Chloe", "the pricing sheet", None, 0, 35)],
-            requires_model=True,
+        (
+            "I gave Ram my word that the report lands on 30 December 2026, "
+            "subject to legal review.",
+            "I gave Ram my word that the report lands on 30 December 2026",
+            "Ram",
+            "the report",
+            "2026-12-30",
+        ),
+        (
+            "Provided that finance approves, "
+            "I gave Tara my word that the budget lands on 30 December 2026.",
+            "I gave Tara my word that the budget lands on 30 December 2026.",
+            "Tara",
+            "the budget",
+            "2026-12-30",
+        ),
+        (
+            "I gave Priya my word that the draft lands on 30 December 2026 pending approval.",
+            "I gave Priya my word that the draft lands on 30 December 2026",
+            "Priya",
+            "the draft",
+            "2026-12-30",
+        ),
+        (
+            "I gave Priya my word that the plan lands on 30 December 2026 unless vetoed.",
+            "I gave Priya my word that the plan lands on 30 December 2026",
+            "Priya",
+            "the plan",
+            "2026-12-30",
         ),
     ]
-    summary, _ = evaluate_mode(examples=examples, mode="adaptive", use_real_ollama=False)
-    assert summary["ai_invocation_count"] == 0
-    assert summary["total_ai_calls_avoided"] == 2
-    assert summary["ai_calls_avoided"] == 2
-    assert summary["correctly_skipped_examples"] == 1
-    assert summary["skipped_requires_model_count"] == 1
-    assert summary["routing_errors"] == 1
-    assert summary["routing_errors_by_category"] == {"missing_due_date": 1}
+    for full_note, truncated_clause, rec, item, due_raw in cases:
+        c_start = full_note.index(truncated_clause)
+        c_end = c_start + len(truncated_clause)
+        p_s = full_note.index("I", c_start)
+        r_s = full_note.index(rec, c_start)
+        i_s = full_note.index(item, c_start)
+        d_raw = "30 December 2026"
+        d_s = full_note.index(d_raw, c_start)
+        proposal = CandidateProposal(
+            span_start=c_start,
+            span_end=c_end,
+            extraction_method="model",
+            fields={
+                "promisor": FieldProposal("promisor", "I", "I", p_s, p_s + 1, "extracted", "model"),
+                "recipient": FieldProposal(
+                    "recipient", rec, rec, r_s, r_s + len(rec), "extracted", "model"
+                ),
+                "item": FieldProposal(
+                    "item", item, item, i_s, i_s + len(item), "extracted", "model"
+                ),
+                "due_date": FieldProposal(
+                    "due_date", d_raw, due_raw, d_s, d_s + len(d_raw), "extracted", "model"
+                ),
+            },
+        )
+        validated, dropped = validate_candidate_proposal(proposal, full_note, ref)
+        assert validated is None, f"Truncated conditional accepted: {full_note}"
+        assert dropped >= 1
+
+        def make_handler(clause: str, r: str, it: str):
+            def _handler(_req: httpx.Request) -> httpx.Response:
+                inner = {
+                    "candidates": [
+                        {
+                            "clause_text": clause,
+                            "promisor": "I",
+                            "recipient": r,
+                            "item": it,
+                            "due_date_text": "30 December 2026",
+                            "due_date_iso": "2026-12-30",
+                        }
+                    ]
+                }
+                return httpx.Response(200, json={"message": {"content": json.dumps(inner)}})
+
+            return _handler
+
+        cfg = Settings(ollama_enabled=True)
+        router = AdaptiveExtractionRouter(
+            OllamaExtractorClient(
+                cfg, transport=httpx.MockTransport(make_handler(truncated_clause, rec, item))
+            )
+        )
+        for mode in ("model_only", "adaptive"):
+            out = router.extract(content=full_note, reference_date=ref, mode=mode)
+            assert out.candidates == (), f"Mode {mode} leaked conditional for: {full_note}"
+            assert out.surviving_error_count == 0
+
+
+def test_mixed_clause_preserves_unconditional_and_rejects_conditional() -> None:
+    ref = date(2026, 12, 21)
+    cases = [
+        (
+            "Assuming budget clears, I will send Priya the deck; "
+            "I promised Ram the roadmap by 30 December 2026.",
+            "Ram",
+            "the roadmap",
+        ),
+        (
+            "I will send Priya the contract, subject to legal review. "
+            "I agreed to deliver Ram the spec by 30 December 2026.",
+            "Ram",
+            "deliver the spec",
+        ),
+        (
+            "I promised Ram the budget by 30 December 2026, but "
+            "I will share Priya the forecast only if finance approves.",
+            "Ram",
+            "the budget",
+        ),
+        (
+            "Pending approval, I will share the draft.\n"
+            "I promised Priya the final report by 30 December 2026.",
+            "Priya",
+            "the final report",
+        ),
+        (
+            "In case the demo fails, I will send the backup, and also "
+            "I promised Priya the agenda by 30 December 2026.",
+            "Priya",
+            "the agenda",
+        ),
+    ]
+    for note, expected_rec, expected_item in cases:
+        res = extract_with_rules(note, ref)
+        assert len(res.candidates) == 1, f"Wrong count for: {note}"
+        cand = res.candidates[0]
+        assert cand.fields["recipient"].normalized_value == expected_rec
+        assert cand.fields["item"].normalized_value == expected_item
+        assert cand.fields["due_date"].normalized_value == "2026-12-30"
+
+
+def test_nested_and_quoted_conditionals_and_coordinated_scope_rejected() -> None:
+    ref = date(2026, 12, 21)
+    notes = [
+        "Assuming approvals clear, if budget holds, I will deliver the spec by 30 December 2026.",
+        (
+            "I promised Priya that, assuming legal signs off, "
+            "I will send the draft by 30 December 2026."
+        ),
+        (
+            "Assuming approvals clear, I will send Priya the deck, "
+            "and I will update the roadmap by 30 December 2026."
+        ),
+        'I promised Priya "I will send the report if legal approves" by 30 December 2026.',
+        'Memo line: "Assuming approvals clear, I will send the deck by 30 December 2026."',
+        "I promised Priya the roadmap by 30 December 2026, unless delayed; "
+        "contingent upon funding, I will send Ram the budget.",
+        "I promised Priya the deck, provided that QA passes and pending legal sign-off.",
+        "I promised Priya the report by 30 December 2026 if and only if tests pass, "
+        "and I will send the summary depending on review.",
+    ]
+    for note in notes:
+        res = extract_with_rules(note, ref)
+        assert res.candidates == (), f"Expected nested/quoted conditional blocked: {note}"
+
+
+@pytest.mark.parametrize(
+    ("note", "expected_rec", "expected_item"),
+    [
+        (
+            "I promised Priya the pending approval report by 30 December 2026.",
+            "Priya",
+            "the pending approval report",
+        ),
+        (
+            "I promised Priya the pending approval queue by 30 December 2026.",
+            "Priya",
+            "the pending approval queue",
+        ),
+        (
+            "I promised Ram the subject to change slide by 30 December 2026.",
+            "Ram",
+            "the subject to change slide",
+        ),
+        (
+            "I promised Priya the notes on assuming ownership by 30 December 2026.",
+            "Priya",
+            "the notes on assuming ownership",
+        ),
+        (
+            "I promised Priya the guide about depending on external vendors by 30 December 2026.",
+            "Priya",
+            "the guide about depending on external vendors",
+        ),
+        (
+            "I promised Ram the summary in case-study format by 30 December 2026.",
+            "Ram",
+            "the summary in case-study format",
+        ),
+        (
+            "I promised Priya the in case guide by 30 December 2026.",
+            "Priya",
+            "the in case guide",
+        ),
+        (
+            "I promised Priya a report as long as 20 pages by 30 December 2026.",
+            "Priya",
+            "a report as long as 20 pages",
+        ),
+        (
+            "I promised Ram a summary twice as long as the draft by 30 December 2026.",
+            "Ram",
+            "a summary twice as long as the draft",
+        ),
+        (
+            'I promised Priya the "Subject to Change" policy by 30 December 2026.',
+            "Priya",
+            'the "Subject to Change" policy',
+        ),
+        (
+            'I promised Ram the report titled "Pending Approval" by 30 December 2026.',
+            "Ram",
+            'the report titled "Pending Approval"',
+        ),
+        (
+            "I promised Priya the essay about the word unless by 30 December 2026.",
+            "Priya",
+            "the essay about the word unless",
+        ),
+        (
+            "I promised Ram the summary of if and only if statements by 30 December 2026.",
+            "Ram",
+            "the summary of if and only if statements",
+        ),
+        (
+            "I promised Priya the dataset, provided by Ram, by 30 December 2026.",
+            "Priya",
+            "the dataset, provided by Ram",
+        ),
+        (
+            "I promised Priya the roadmap by 30 December 2026 even if the team is busy.",
+            "Priya",
+            "the roadmap by 30 December 2026 even if the team is busy",
+        ),
+        (
+            "I promised Priya the what-if analysis by 30 December 2026.",
+            "Priya",
+            "the what-if analysis",
+        ),
+    ],
+)
+def test_unrelated_conditional_keywords_do_not_suppress_valid_commitments(
+    note: str,
+    expected_rec: str,
+    expected_item: str,
+) -> None:
+    res = extract_with_rules(note, date(2026, 12, 21))
+    assert len(res.candidates) == 1, f"Valid commitment falsely suppressed: {note}"
+    cand = res.candidates[0]
+    assert cand.fields["recipient"].normalized_value == expected_rec
+    assert cand.fields["item"].normalized_value == expected_item
+    assert cand.fields["due_date"].normalized_value in {"2026-12-30", None}
