@@ -74,16 +74,15 @@ def create_app(
         title="Memory Engine",
         version="0.1.0",
         description=(
-            "Evidence-backed commitment memory API with immutable notes, rules-first extraction, "
-            "explicit confirmation, optimistic concurrency, revisions, revocation, and an ordered "
-            "change feed.\n\n"
-            "**Workflow:** `POST /notes` → `POST /notes/{note_id}/extract` → "
-            "`POST /candidates/{candidate_id}/confirm` (`Idempotency-Key`) → "
-            "`GET /brief` · `PATCH /commitments/{commitment_id}` (`If-Match`) · "
-            "`POST /commitments/{commitment_id}/corrections` (`If-Match`) · "
-            "`POST /notes/{note_id}/revoke` · `GET /changes`\n\n"
-            "**Caller identity:** pass `X-User-ID` on all business requests "
-            "(simulated identity, not production authentication)."
+            "A reliable memory API that extracts, confirms and tracks commitments "
+            "from conversations with verifiable source evidence.\n\n"
+            "**Quick Start**\n\n"
+            "Create a note → Extract commitments → Confirm a commitment → Retrieve memory\n\n"
+            "**Request Headers**\n\n"
+            "- `X-User-ID`: Identifies the caller "
+            "(simulated identity, not production authentication).\n"
+            "- `Idempotency-Key`: Prevents duplicate confirmations.\n"
+            "- `If-Match`: Prevents conflicting updates."
         ),
         openapi_tags=[
             {"name": "System", "description": "Service and database health."},

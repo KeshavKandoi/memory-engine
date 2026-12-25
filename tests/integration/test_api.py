@@ -19,6 +19,12 @@ def test_health_and_openapi_docs(client: TestClient) -> None:
     css_res = client.get("/static/swagger.css")
     assert css_res.status_code == 200
     assert "text/css" in css_res.headers["content-type"]
+    assert "#61affe" in css_res.text
+    assert "#49cc90" in css_res.text
+    assert "#50e3c2" in css_res.text
+    assert "#fca130" in css_res.text
+    assert "#f93e3e" in css_res.text
+    assert "#000000" in css_res.text
     assert client.get("/redoc").status_code == 200
     spec = client.get("/openapi.json")
     assert spec.status_code == 200
@@ -30,7 +36,9 @@ def test_health_and_openapi_docs(client: TestClient) -> None:
         "Commitments",
         "Memory",
     ]
-    assert "**Workflow:**" in openapi["info"]["description"]
+    assert "**Quick Start**" in openapi["info"]["description"]
+    assert "simulated identity" in openapi["info"]["description"]
+    assert "POST /notes" not in openapi["info"]["description"]
     paths = openapi["paths"]
     for required in (
         "/health",
