@@ -1,4 +1,5 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -45,7 +46,7 @@ def test_immutable_raw_note_preservation(client: TestClient) -> None:
 
 
 def test_full_memory_lifecycle(client: TestClient) -> None:
-    note_text = "I promised Priya the roadmap by 24 December."
+    note_text = "I promised Priya the roadmap by 24 December 2026."
     note = client.post("/notes", json={"content": note_text}, headers=user_headers("alice")).json()
 
     ext = client.post(
@@ -83,13 +84,13 @@ def test_full_memory_lifecycle(client: TestClient) -> None:
     assert replay.status_code == 201
     assert replay.json()["idempotency_replayed"] is True
 
-    corr_text = "The roadmap deadline has moved to 28 December."
+    corr_text = "The roadmap deadline has moved to 28 December 2026."
     corr_note = client.post(
         "/notes",
         json={"content": corr_text},
         headers=user_headers("alice"),
     ).json()
-    d_start = corr_text.index("28 December")
+    d_start = corr_text.index("28 December 2026")
     corr = client.post(
         f"/commitments/{comm_id}/corrections",
         json={
@@ -100,7 +101,7 @@ def test_full_memory_lifecycle(client: TestClient) -> None:
                     "field_name": "due_date",
                     "value": "2026-12-28",
                     "span_start": d_start,
-                    "span_end": d_start + len("28 December"),
+                    "span_end": d_start + len("28 December 2026"),
                 }
             ],
         },
@@ -188,7 +189,7 @@ def test_full_memory_lifecycle(client: TestClient) -> None:
 
 
 def test_brief_ordering_is_deterministic(client: TestClient) -> None:
-    today = date.today()
+    today = datetime.now(UTC).date()
     tomorrow = today + timedelta(days=1)
     extract_and_confirm(client, "alice", "I promised Priya the later item by tomorrow.", "ord-1")
     extract_and_confirm(client, "alice", "I promised Ram the urgent item by today.", "ord-2")
@@ -209,7 +210,7 @@ def test_brief_ordering_is_deterministic(client: TestClient) -> None:
 def test_extract_re_run_is_idempotent_for_candidates(client: TestClient) -> None:
     note = client.post(
         "/notes",
-        json={"content": "I promised Priya the roadmap by 24 December."},
+        json={"content": "I promised Priya the roadmap by 24 December 2026."},
         headers=user_headers("alice"),
     ).json()
     first = client.post(
@@ -252,3 +253,88 @@ def test_patch_manual_edit_requires_evidence_and_matching_version(client: TestCl
     still_v1 = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
     assert still_v1["version"] == 1
     assert still_v1["recipient"] == "Priya"
+
+
+def test_yearless_rollover_and_overdue_with_controlled_note_clock(client: TestClient) -> None:
+    with patch(
+        "app.repositories.memory.utc_now",
+        return_value=datetime(2026, 12, 24, 12, 0, tzinfo=UTC),
+    ):
+        before = extract_and_confirm(
+            client,
+            "user-before",
+            "I promised Priya the roadmap by 24 December.",
+            "roll-before",
+        )
+        assert before["confirm"]["commitment"]["due_date"] == "2026-12-24"
+
+    with patch(
+        "app.repositories.memory.utc_now",
+        return_value=datetime(2026, 12, 25, 12, 0, tzinfo=UTC),
+    ):
+        mid_roll = extract_and_confirm(
+            client,
+            "user-mid",
+            "I promised Priya the roadmap by 24 December.",
+            "roll-mid-past",
+        )
+        mid_same_year = extract_and_confirm(
+            client,
+            "user-mid",
+            "I promised Ram the budget by 28 December.",
+            "roll-mid-upcoming",
+        )
+        assert mid_roll["confirm"]["commitment"]["due_date"] == "2027-12-24"
+        assert mid_same_year["confirm"]["commitment"]["due_date"] == "2026-12-28"
+
+    with patch(
+        "app.repositories.memory.utc_now",
+        return_value=datetime(2026, 12, 29, 12, 0, tzinfo=UTC),
+    ):
+        after_roll = extract_and_confirm(
+            client,
+            "user-after",
+            "I promised Priya the roadmap by 28 December.",
+            "roll-after",
+        )
+        after_explicit = extract_and_confirm(
+            client,
+            "user-after",
+            "I promised Ram the budget by 28 December 2026.",
+            "roll-after-explicit",
+        )
+        assert after_roll["confirm"]["commitment"]["due_date"] == "2027-12-28"
+        assert after_explicit["confirm"]["commitment"]["due_date"] == "2026-12-28"
+
+        brief_with_overdue = client.get(
+            "/brief?date=2026-12-29",
+            headers=user_headers("user-after"),
+        ).json()
+        assert len(brief_with_overdue["items"]) == 1
+        assert brief_with_overdue["items"][0]["due_date"]["value"] == "2026-12-28"
+        assert brief_with_overdue["items"][0]["is_overdue"] is True
+
+        brief_without_overdue = client.get(
+            "/brief?date=2026-12-29&include_overdue=false",
+            headers=user_headers("user-after"),
+        ).json()
+        assert brief_without_overdue["items"] == []
+
+    with patch(
+        "app.repositories.memory.utc_now",
+        return_value=datetime(2026, 12, 31, 23, 30, tzinfo=UTC),
+    ):
+        nye = extract_and_confirm(
+            client,
+            "user-nye",
+            "I committed to sending the proposal tomorrow.",
+            "roll-nye",
+        )
+        assert nye["confirm"]["commitment"]["due_date"] == "2027-01-01"
+        assert nye["note"]["reference_date"] == "2026-12-31"
+        brief_jan1 = client.get(
+            f"/brief?date={date(2027, 1, 1).isoformat()}",
+            headers=user_headers("user-nye"),
+        ).json()
+        assert len(brief_jan1["items"]) == 1
+        assert brief_jan1["items"][0]["is_overdue"] is False

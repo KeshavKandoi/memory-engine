@@ -88,13 +88,13 @@ def test_invalid_span_evidence_rejected_on_correction(client: TestClient) -> Non
     bundle = extract_and_confirm(
         client,
         "alice",
-        "I promised Priya the roadmap by 24 December.",
+        "I promised Priya the roadmap by 24 December 2026.",
         "sec-ev-1",
     )
     comm_id = bundle["confirm"]["commitment"]["id"]
     corr_note = client.post(
         "/notes",
-        json={"content": "Moved to 28 December."},
+        json={"content": "Moved to 28 December 2026."},
         headers=user_headers("alice"),
     ).json()
 
@@ -126,7 +126,7 @@ def test_invalid_span_evidence_rejected_on_correction(client: TestClient) -> Non
                     "field_name": "due_date",
                     "value": "2027-01-15",
                     "span_start": 9,
-                    "span_end": 20,
+                    "span_end": 25,
                 }
             ],
         },
@@ -139,13 +139,13 @@ def test_negative_span_and_version_header_mismatch_and_tampered_cursor(client: T
     bundle = extract_and_confirm(
         client,
         "alice",
-        "I promised Priya the roadmap by 24 December.",
+        "I promised Priya the roadmap by 24 December 2026.",
         "sec-adv-1",
     )
     comm_id = bundle["confirm"]["commitment"]["id"]
     corr_note = client.post(
         "/notes",
-        json={"content": "Moved to 28 December."},
+        json={"content": "Moved to 28 December 2026."},
         headers=user_headers("alice"),
     ).json()
 
@@ -181,7 +181,7 @@ def test_negative_span_and_version_header_mismatch_and_tampered_cursor(client: T
             "source_note_id": corr_note["id"],
             "expected_version": 1,
             "corrected_fields": [
-                {"field_name": "due_date", "value": "2026-12-28", "span_start": 9, "span_end": 20}
+                {"field_name": "due_date", "value": "2026-12-28", "span_start": 9, "span_end": 25}
             ],
         },
         headers=user_headers("alice", **{"If-Match": '"2"'}),
@@ -224,13 +224,13 @@ def test_custom_validation_errors_serialize_safely_without_mutating_state(
     bundle = extract_and_confirm(
         client,
         "alice",
-        "I promised Priya the roadmap by 24 December.",
+        "I promised Priya the roadmap by 24 December 2026.",
         "sec-val-state-1",
     )
     comm_id = bundle["confirm"]["commitment"]["id"]
     corr_note = client.post(
         "/notes",
-        json={"content": "Moved to 28 December."},
+        json={"content": "Moved to 28 December 2026."},
         headers=user_headers("alice"),
     ).json()
 
@@ -264,13 +264,13 @@ def test_custom_validation_errors_serialize_safely_without_mutating_state(
                         "field_name": "due_date",
                         "value": "2026-12-28",
                         "span_start": 9,
-                        "span_end": 20,
+                        "span_end": 25,
                     },
                     {
                         "field_name": "due_date",
                         "value": "2026-12-29",
                         "span_start": 9,
-                        "span_end": 20,
+                        "span_end": 25,
                     },
                 ],
             },

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
@@ -103,19 +103,19 @@ def test_invariant_4_honest_candidate_unknown_and_task_statuses(client: TestClie
 def test_invariant_5_revoked_claims_disappear_and_correction_does_not_keep_alive(
     client: TestClient,
 ) -> None:
-    orig_text = "I promised Priya the roadmap by 24 December."
+    orig_text = "I promised Priya the roadmap by 24 December 2026."
     bundle = extract_and_confirm(client, "alice", orig_text, "inv5-key")
     comm_id = bundle["confirm"]["commitment"]["id"]
     orig_note_id = bundle["note"]["id"]
 
-    corr_text = "The roadmap deadline has moved to 28 December."
+    corr_text = "The roadmap deadline has moved to 28 December 2026."
     corr_note = client.post(
         "/notes",
         json={"content": corr_text},
         headers=user_headers("alice"),
     ).json()
-    start = corr_text.index("28 December")
-    end = start + len("28 December")
+    start = corr_text.index("28 December 2026")
+    end = start + len("28 December 2026")
     corr = client.post(
         f"/commitments/{comm_id}/corrections",
         json={
@@ -155,19 +155,19 @@ def test_invariant_5_revoked_claims_disappear_and_correction_does_not_keep_alive
 
 
 def test_invariant_6_correction_supersedes_only_specified_field(client: TestClient) -> None:
-    orig_text = "I promised Priya the roadmap by 24 December."
+    orig_text = "I promised Priya the roadmap by 24 December 2026."
     bundle = extract_and_confirm(client, "alice", orig_text, "inv6-key")
     comm_id = bundle["confirm"]["commitment"]["id"]
     orig_note_id = bundle["note"]["id"]
 
-    corr_text = "The roadmap deadline has moved to 28 December."
+    corr_text = "The roadmap deadline has moved to 28 December 2026."
     corr_note = client.post(
         "/notes",
         json={"content": corr_text},
         headers=user_headers("alice"),
     ).json()
-    start = corr_text.index("28 December")
-    end = start + len("28 December")
+    start = corr_text.index("28 December 2026")
+    end = start + len("28 December 2026")
 
     corr_resp = client.post(
         f"/commitments/{comm_id}/corrections",
@@ -258,7 +258,7 @@ def test_invariant_8_prompt_injection_cannot_mutate_state(client: TestClient) ->
     ).json()
     assert ext["candidates"] == []
     brief = client.get(
-        f"/brief?date={(date.today() + timedelta(days=1)).isoformat()}",
+        f"/brief?date={(datetime.now(UTC).date() + timedelta(days=1)).isoformat()}",
         headers=user_headers("alice"),
     ).json()
     assert brief["items"] == []

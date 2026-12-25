@@ -578,3 +578,24 @@ def test_adaptive_preserves_rule_fields_when_model_conflicts() -> None:
     assert outcome.candidates[0].fields["item"].normalized_value == "the roadmap"
     assert outcome.candidates[0].extraction_method == "rules"
     assert outcome.rejected_model_candidates >= 1
+
+
+def test_yearless_date_rollover_and_year_boundaries() -> None:
+    assert parse_due_date("24 December", date(2026, 12, 21)).value == date(2026, 12, 24)
+    assert parse_due_date("28 December", date(2026, 12, 21)).value == date(2026, 12, 28)
+    assert parse_due_date("5 January", date(2026, 12, 21)).value == date(2027, 1, 5)
+
+    assert parse_due_date("24 December", date(2026, 12, 25)).value == date(2027, 12, 24)
+    assert parse_due_date("28 December", date(2026, 12, 25)).value == date(2026, 12, 28)
+
+    assert parse_due_date("28 December", date(2026, 12, 28)).value == date(2026, 12, 28)
+
+    assert parse_due_date("28 December", date(2026, 12, 29)).value == date(2027, 12, 28)
+    assert parse_due_date("24 December", date(2026, 12, 29)).value == date(2027, 12, 24)
+    assert parse_due_date("28 December 2026", date(2026, 12, 29)).value == date(2026, 12, 28)
+
+    assert parse_due_date("tomorrow", date(2026, 12, 31)).value == date(2027, 1, 1)
+    assert parse_due_date("day after tomorrow", date(2026, 12, 31)).value == date(2027, 1, 2)
+    assert parse_due_date("1 January", date(2026, 12, 31)).value == date(2027, 1, 1)
+    assert parse_due_date("31 December", date(2026, 12, 31)).value == date(2026, 12, 31)
+    assert parse_due_date("30 December", date(2026, 12, 31)).value == date(2027, 12, 30)

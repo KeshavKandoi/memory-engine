@@ -1,6 +1,7 @@
 import contextlib
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from uuid import UUID
 
 import pytest
@@ -167,7 +168,7 @@ def test_concurrent_patch_and_correction(clean_app_factory, db_settings: Setting
     service = _make_service(db_settings)
     note = service.create_note(
         user_id="alice",
-        content="I promised Priya the roadmap by 24 December.",
+        content="I promised Priya the roadmap by 24 December 2026.",
     )
     cand_id = service.extract_note(user_id="alice", note_id=note.id, mode="rules").candidates[0].id
     _, confirmed = service.confirm_candidate(
@@ -177,9 +178,9 @@ def test_concurrent_patch_and_correction(clean_app_factory, db_settings: Setting
         request=ConfirmCandidateRequest(),
     )
     comm_id = confirmed.commitment.id
-    corr_text = "Moved to 28 December."
+    corr_text = "Moved to 28 December 2026."
     corr_note = service.create_note(user_id="alice", content=corr_text)
-    d_start = corr_text.index("28 December")
+    d_start = corr_text.index("28 December 2026")
     barrier = threading.Barrier(2)
 
     def do_patch() -> str:
@@ -209,7 +210,7 @@ def test_concurrent_patch_and_correction(clean_app_factory, db_settings: Setting
                             "field_name": "due_date",
                             "value": "2026-12-28",
                             "span_start": d_start,
-                            "span_end": d_start + len("28 December"),
+                            "span_end": d_start + len("28 December 2026"),
                         }
                     ],
                 ),
@@ -281,7 +282,7 @@ def test_concurrent_correction_and_revoke(clean_app_factory, db_settings: Settin
         service = _make_service(db_settings)
         orig = service.create_note(
             user_id="alice",
-            content="I promised Priya the roadmap by 24 December.",
+            content="I promised Priya the roadmap by 24 December 2026.",
         )
         cand_id = (
             service.extract_note(user_id="alice", note_id=orig.id, mode="rules").candidates[0].id
@@ -293,9 +294,9 @@ def test_concurrent_correction_and_revoke(clean_app_factory, db_settings: Settin
             request=ConfirmCandidateRequest(),
         )
         comm_id = confirmed.commitment.id
-        corr_text = "New deadline 28 December."
+        corr_text = "New deadline 28 December 2026."
         corr_note = service.create_note(user_id="alice", content=corr_text)
-        d_start = corr_text.index("28 December")
+        d_start = corr_text.index("28 December 2026")
         barrier = threading.Barrier(2)
 
         def do_correct(
@@ -318,7 +319,7 @@ def test_concurrent_correction_and_revoke(clean_app_factory, db_settings: Settin
                                 "field_name": "due_date",
                                 "value": "2026-12-28",
                                 "span_start": ds,
-                                "span_end": ds + len("28 December"),
+                                "span_end": ds + len("28 December 2026"),
                             }
                         ],
                     ),
@@ -456,7 +457,7 @@ def test_brief_snapshot_consistent_during_concurrent_correction_and_revocation(
     service = _make_service(db_settings)
     orig = service.create_note(
         user_id="alice",
-        content="I promised Priya the roadmap by 24 December.",
+        content="I promised Priya the roadmap by 24 December 2026.",
     )
     cand_id = service.extract_note(user_id="alice", note_id=orig.id, mode="rules").candidates[0].id
     _, confirmed = service.confirm_candidate(
@@ -466,18 +467,17 @@ def test_brief_snapshot_consistent_during_concurrent_correction_and_revocation(
         request=ConfirmCandidateRequest(),
     )
     comm_id = confirmed.commitment.id
-    corr_text = "Moved to 28 December."
+    corr_text = "Moved to 28 December 2026."
     corr_note = service.create_note(user_id="alice", content=corr_text)
-    d_start = corr_text.index("28 December")
+    d_start = corr_text.index("28 December 2026")
     barrier = threading.Barrier(3)
     observed: list[tuple[int, str | None, str | None]] = []
+    snapshot_brief_date = date(2026, 12, 30)
 
     def reader() -> None:
         barrier.wait(timeout=10)
         for _ in range(15):
-            brief = service.get_brief(
-                user_id="alice", brief_date=orig.reference_date.replace(day=30)
-            )
+            brief = service.get_brief(user_id="alice", brief_date=snapshot_brief_date)
             for item in brief.items:
                 observed.append((item.version, item.due_date.value, item.due_date.status))
 
@@ -495,7 +495,7 @@ def test_brief_snapshot_consistent_during_concurrent_correction_and_revocation(
                             "field_name": "due_date",
                             "value": "2026-12-28",
                             "span_start": d_start,
-                            "span_end": d_start + len("28 December"),
+                            "span_end": d_start + len("28 December 2026"),
                         }
                     ],
                 ),
@@ -520,7 +520,7 @@ def test_brief_snapshot_consistent_during_concurrent_correction_and_revocation(
         elif version == 2:
             assert due_val == "2026-12-28"
 
-    after = service.get_brief(user_id="alice", brief_date=orig.reference_date.replace(day=30))
+    after = service.get_brief(user_id="alice", brief_date=snapshot_brief_date)
     assert after.items == []
 
 
@@ -533,8 +533,8 @@ def test_duplicate_concurrent_extraction_and_independent_commitments(
     note = service.create_note(
         user_id="alice",
         content=(
-            "I promised Priya the roadmap by 24 December.\n"
-            "I promised Priya the budget by 28 December."
+            "I promised Priya the roadmap by 24 December 2026.\n"
+            "I promised Priya the budget by 28 December 2026."
         ),
     )
     barrier = threading.Barrier(6)
