@@ -1,0 +1,286 @@
+{
+  "adaptive": [
+    {
+      "example_id": "val-0091",
+      "category": "conditional",
+      "content": "Assuming approvals clear, I will send the pricing sheet tomorrow.",
+      "routing_reasons": [
+        "MISSING_RECIPIENT"
+      ],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [
+        {
+          "span": [
+            0,
+            65
+          ],
+          "method": "rules",
+          "fields": {
+            "promisor": "I",
+            "recipient": null,
+            "item": "send the pricing sheet",
+            "due_date": "2026-12-22"
+          }
+        }
+      ],
+      "unmatched_gold": [],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "val-0095",
+      "category": "conditional",
+      "content": "Assuming approvals clear, I will send the compliance matrix tomorrow.",
+      "routing_reasons": [
+        "MISSING_RECIPIENT"
+      ],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [
+        {
+          "span": [
+            0,
+            69
+          ],
+          "method": "rules",
+          "fields": {
+            "promisor": "I",
+            "recipient": null,
+            "item": "send the compliance matrix",
+            "due_date": "2026-12-22"
+          }
+        }
+      ],
+      "unmatched_gold": [],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "val-0096",
+      "category": "conditional",
+      "content": "Assuming approvals clear, I will send the pricing sheet tomorrow.",
+      "routing_reasons": [
+        "MISSING_RECIPIENT"
+      ],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [
+        {
+          "span": [
+            0,
+            65
+          ],
+          "method": "rules",
+          "fields": {
+            "promisor": "I",
+            "recipient": null,
+            "item": "send the pricing sheet",
+            "due_date": "2026-12-22"
+          }
+        }
+      ],
+      "unmatched_gold": [],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "val-0101",
+      "category": "conditional",
+      "content": "Assuming approvals clear, I will send the staffing plan tomorrow.",
+      "routing_reasons": [
+        "MISSING_RECIPIENT"
+      ],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [
+        {
+          "span": [
+            0,
+            65
+          ],
+          "method": "rules",
+          "fields": {
+            "promisor": "I",
+            "recipient": null,
+            "item": "send the staffing plan",
+            "due_date": "2026-12-22"
+          }
+        }
+      ],
+      "unmatched_gold": [],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "val-0102",
+      "category": "conditional",
+      "content": "Assuming approvals clear, I will send the rollout guide tomorrow.",
+      "routing_reasons": [
+        "MISSING_RECIPIENT"
+      ],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [
+        {
+          "span": [
+            0,
+            65
+          ],
+          "method": "rules",
+          "fields": {
+            "promisor": "I",
+            "recipient": null,
+            "item": "send the rollout guide",
+            "due_date": "2026-12-22"
+          }
+        }
+      ],
+      "unmatched_gold": [],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "val-0103",
+      "category": "conditional",
+      "content": "Assuming approvals clear, I will send the pricing sheet tomorrow.",
+      "routing_reasons": [
+        "MISSING_RECIPIENT"
+      ],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [
+        {
+          "span": [
+            0,
+            65
+          ],
+          "method": "rules",
+          "fields": {
+            "promisor": "I",
+            "recipient": null,
+            "item": "send the pricing sheet",
+            "due_date": "2026-12-22"
+          }
+        }
+      ],
+      "unmatched_gold": [],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "val-0104",
+      "category": "conditional",
+      "content": "Assuming approvals clear, I will send the staffing plan tomorrow.",
+      "routing_reasons": [
+        "MISSING_RECIPIENT"
+      ],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [
+        {
+          "span": [
+            0,
+            65
+          ],
+          "method": "rules",
+          "fields": {
+            "promisor": "I",
+            "recipient": null,
+            "item": "send the staffing plan",
+            "due_date": "2026-12-22"
+          }
+        }
+      ],
+      "unmatched_gold": [],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "val-0106",
+      "category": "conditional",
+      "content": "Assuming approvals clear, I will send the compliance matrix tomorrow.",
+      "routing_reasons": [
+        "MISSING_RECIPIENT"
+      ],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [
+        {
+          "span": [
+            0,
+            69
+          ],
+          "method": "rules",
+          "fields": {
+            "promisor": "I",
+            "recipient": null,
+            "item": "send the compliance matrix",
+            "due_date": "2026-12-22"
+          }
+        }
+      ],
+      "unmatched_gold": [],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "val-0236",
+      "category": "indirect_commitment",
+      "content": "I gave Haruto my word that the incident report will be ready by 30 December 2026.",
+      "routing_reasons": [
+        "UNCOVERED_CLAUSE"
+      ],
+      "model_status": "ok",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [],
+      "field_mismatches": [
+        {
+          "pred": {
+            "promisor": "I",
+            "recipient": "Haruto",
+            "item": "incident report",
+            "due_date": "2026-12-30"
+          },
+          "gold": {
+            "promisor": "I",
+            "recipient": "Haruto",
+            "item": "the incident report",
+            "due_date": "2026-12-30"
+          }
+        }
+      ]
+    },
+    {
+      "example_id": "val-0238",
+      "category": "indirect_commitment",
+      "content": "I gave Tariq my word that the incident report will be ready by 30 December 2026.",
+      "routing_reasons": [
+        "UNCOVERED_CLAUSE"
+      ],
+      "model_status": "ok",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [],
+      "field_mismatches": [
+        {
+          "pred": {
+            "promisor": "I",
+            "recipient": "Tariq",
+            "item": "incident report",
+            "due_date": "2026-12-30"
+          },
+          "gold": {
+            "promisor": "I",
+            "recipient": "Tariq",
+            "item": "the incident report",
+            "due_date": "2026-12-30"
+          }
+        }
+      ]
+    }
+  ]
+}

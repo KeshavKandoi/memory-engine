@@ -1,0 +1,298 @@
+{
+  "adaptive": [
+    {
+      "example_id": "caudit-0001",
+      "category": "unconditional_explicit",
+      "content": "Action log: I committed to delivering Tenzin the latency breakdown by 6 January 2027.",
+      "routing_reasons": [],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [
+        {
+          "span": [
+            12,
+            85
+          ],
+          "promisor": "I",
+          "recipient": "Tenzin",
+          "item": "delivering the latency breakdown",
+          "due_date": "2027-01-06"
+        }
+      ],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "caudit-0003",
+      "category": "unconditional_explicit",
+      "content": "Action log: I committed to delivering Tenzin the vendor scorecard by 6 January 2027.",
+      "routing_reasons": [],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [
+        {
+          "span": [
+            12,
+            84
+          ],
+          "promisor": "I",
+          "recipient": "Tenzin",
+          "item": "delivering the vendor scorecard",
+          "due_date": "2027-01-06"
+        }
+      ],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "caudit-0011",
+      "category": "unconditional_explicit",
+      "content": "Action log: I committed to delivering Farah the latency breakdown by 6 January 2027.",
+      "routing_reasons": [],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [
+        {
+          "span": [
+            12,
+            84
+          ],
+          "promisor": "I",
+          "recipient": "Farah",
+          "item": "delivering the latency breakdown",
+          "due_date": "2027-01-06"
+        }
+      ],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "caudit-0012",
+      "category": "unconditional_explicit",
+      "content": "Action log: I committed to delivering Mireia the capacity sheet by 6 January 2027.",
+      "routing_reasons": [],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [
+        {
+          "span": [
+            12,
+            82
+          ],
+          "promisor": "I",
+          "recipient": "Mireia",
+          "item": "delivering the capacity sheet",
+          "due_date": "2027-01-06"
+        }
+      ],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "caudit-0019",
+      "category": "unconditional_explicit",
+      "content": "Action log: I committed to delivering Tenzin the onboarding checklist by 6 January 2027.",
+      "routing_reasons": [],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [
+        {
+          "span": [
+            12,
+            88
+          ],
+          "promisor": "I",
+          "recipient": "Tenzin",
+          "item": "delivering the onboarding checklist",
+          "due_date": "2027-01-06"
+        }
+      ],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "caudit-0022",
+      "category": "unconditional_explicit",
+      "content": "Action log: I committed to delivering Kofi the failover runbook by 6 January 2027.",
+      "routing_reasons": [],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [
+        {
+          "span": [
+            12,
+            82
+          ],
+          "promisor": "I",
+          "recipient": "Kofi",
+          "item": "delivering the failover runbook",
+          "due_date": "2027-01-06"
+        }
+      ],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "caudit-0023",
+      "category": "unconditional_explicit",
+      "content": "Action log: I committed to delivering Kofi the audit log export by 6 January 2027.",
+      "routing_reasons": [],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [
+        {
+          "span": [
+            12,
+            82
+          ],
+          "promisor": "I",
+          "recipient": "Kofi",
+          "item": "delivering the audit log export",
+          "due_date": "2027-01-06"
+        }
+      ],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "caudit-0030",
+      "category": "unconditional_explicit",
+      "content": "Action log: I committed to delivering Sora the audit log export by 6 January 2027.",
+      "routing_reasons": [],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [
+        {
+          "span": [
+            12,
+            82
+          ],
+          "promisor": "I",
+          "recipient": "Sora",
+          "item": "delivering the audit log export",
+          "due_date": "2027-01-06"
+        }
+      ],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "caudit-0033",
+      "category": "unconditional_explicit",
+      "content": "Action log: I committed to delivering Henrik the vendor scorecard by 6 January 2027.",
+      "routing_reasons": [],
+      "model_status": "skipped",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [
+        {
+          "span": [
+            12,
+            84
+          ],
+          "promisor": "I",
+          "recipient": "Henrik",
+          "item": "delivering the vendor scorecard",
+          "due_date": "2027-01-06"
+        }
+      ],
+      "field_mismatches": []
+    },
+    {
+      "example_id": "caudit-0231",
+      "category": "indirect_unconditional",
+      "content": "I gave Mateo my word that the audit log export reaches them on 19 January 2027.",
+      "routing_reasons": [
+        "UNCOVERED_CLAUSE"
+      ],
+      "model_status": "ok",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [],
+      "field_mismatches": [
+        {
+          "pred": {
+            "promisor": "I",
+            "recipient": "Mateo",
+            "item": "audit log export",
+            "due_date": "2027-01-19"
+          },
+          "gold": {
+            "promisor": "I",
+            "recipient": "Mateo",
+            "item": "the audit log export",
+            "due_date": "2027-01-19"
+          }
+        }
+      ]
+    },
+    {
+      "example_id": "caudit-0234",
+      "category": "indirect_unconditional",
+      "content": "I gave Henrik my word that the audit log export reaches them on 19 January 2027.",
+      "routing_reasons": [
+        "UNCOVERED_CLAUSE"
+      ],
+      "model_status": "ok",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [],
+      "field_mismatches": [
+        {
+          "pred": {
+            "promisor": "I",
+            "recipient": "Henrik",
+            "item": "audit log export",
+            "due_date": "2027-01-19"
+          },
+          "gold": {
+            "promisor": "I",
+            "recipient": "Henrik",
+            "item": "the audit log export",
+            "due_date": "2027-01-19"
+          }
+        }
+      ]
+    },
+    {
+      "example_id": "caudit-0248",
+      "category": "indirect_unconditional",
+      "content": "I gave Mateo my word that the audit log export reaches them on 19 January 2027.",
+      "routing_reasons": [
+        "UNCOVERED_CLAUSE"
+      ],
+      "model_status": "ok",
+      "raw_errors_by_reason": {},
+      "surviving_errors": 0,
+      "unmatched_predictions": [],
+      "unmatched_gold": [],
+      "field_mismatches": [
+        {
+          "pred": {
+            "promisor": "I",
+            "recipient": "Mateo",
+            "item": "audit log export",
+            "due_date": "2027-01-19"
+          },
+          "gold": {
+            "promisor": "I",
+            "recipient": "Mateo",
+            "item": "the audit log export",
+            "due_date": "2027-01-19"
+          }
+        }
+      ]
+    }
+  ]
+}
