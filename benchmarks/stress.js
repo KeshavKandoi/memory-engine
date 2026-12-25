@@ -2,11 +2,14 @@ import http from "k6/http";
 import { check } from "k6";
 import {
   BASE_URL,
+  DEFAULT_SYSTEM_TAGS,
+  DEFAULT_TREND_STATS,
   buildSummary,
+  generateRunId,
   parseJsonSafe,
   recordResult,
-  runUserId,
   userHeaders,
+  userIdFor,
   verifyTargetServer,
 } from "./common.js";
 
@@ -19,6 +22,8 @@ if (stageTargets.length === 0) {
 }
 
 export const options = {
+  systemTags: DEFAULT_SYSTEM_TAGS,
+  summaryTrendStats: DEFAULT_TREND_STATS,
   stages: [
     ...stageTargets.map((target) => ({ duration: STAGE_DURATION, target })),
     { duration: "15s", target: 0 },
@@ -32,11 +37,13 @@ export const options = {
 };
 
 export function setup() {
-  return verifyTargetServer();
+  const preflight = verifyTargetServer();
+  const runId = generateRunId();
+  return { preflight, runId };
 }
 
-export default function () {
-  const headers = userHeaders(runUserId("stress"));
+export default function (data) {
+  const headers = userHeaders(userIdFor(data.runId, "stress"));
   const res = http.get(`${BASE_URL}/brief`, { headers, tags: { endpoint: "brief" } });
   const body = parseJsonSafe(res);
   const ok = check(res, {

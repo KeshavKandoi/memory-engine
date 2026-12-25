@@ -3,14 +3,17 @@ import { check } from "k6";
 import { Counter } from "k6/metrics";
 import {
   BASE_URL,
-  RUN_ID,
-  WORKLOAD_PROFILE,
+  DEFAULT_SYSTEM_TAGS,
+  DEFAULT_TREND_STATS,
   buildSummary,
   consistencyViolations,
+  generateRunId,
+  getHeaderCaseInsensitive,
   parseJsonSafe,
   recordResult,
   seedConfirmedCommitment,
   userHeaders,
+  userIdFor,
   verifyTargetServer,
 } from "./common.js";
 
@@ -28,19 +31,6 @@ const conflict412Unexpected = new Counter("me_patch_412_unexpected");
 const otherErrors = new Counter("me_patch_other_errors");
 
 let diagnosticsLogged = 0;
-
-function getHeaderCaseInsensitive(headers, name) {
-  if (!headers) {
-    return null;
-  }
-  const target = name.toLowerCase();
-  for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === target) {
-      return headers[key];
-    }
-  }
-  return null;
-}
 
 function logDiagnostic(status, code, message, detail) {
   if (diagnosticsLogged >= MAX_DIAGNOSTICS_PER_VU) {
@@ -60,11 +50,9 @@ function logDiagnostic(status, code, message, detail) {
   );
 }
 
-function buildEffectiveRunId() {
-  return __ENV.RUN_ID || `run-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
-}
-
 export const options = {
+  systemTags: DEFAULT_SYSTEM_TAGS,
+  summaryTrendStats: DEFAULT_TREND_STATS,
   scenarios: {
     version_conflict_race: {
       executor: "per-vu-iterations",
@@ -87,10 +75,14 @@ export const options = {
 
 export function setup() {
   const preflight = verifyTargetServer();
-  const runId = buildEffectiveRunId();
-  const userId =
-    WORKLOAD_PROFILE === "hot_user" ? `${runId}-ver-race-hot-user` : `${runId}-ver-race-vu-0`;
-  const seeded = seedConfirmedCommitment(userId, `${runId}-ver-race`);
+  const runId = generateRunId();
+  const userId = userIdFor(runId, "ver-race", 0);
+  const seeded = seedConfirmedCommitment(
+    userId,
+    `${runId}-ver-race`,
+    "I promised Priya the roadmap by today.",
+    runId,
+  );
   return {
     preflight,
     runId,
@@ -204,9 +196,7 @@ export function teardown(data) {
 }
 
 export function handleSummary(data) {
-  const effectiveRunId = (data.setup_data && data.setup_data.runId) || RUN_ID;
   return buildSummary("concurrent_version_conflict", data, {
-    effective_run_id: effectiveRunId,
     scenario: "per-vu-iterations",
     vus: VUS,
   });

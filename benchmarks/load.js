@@ -2,13 +2,16 @@ import http from "k6/http";
 import { check } from "k6";
 import {
   BASE_URL,
+  DEFAULT_SYSTEM_TAGS,
+  DEFAULT_TREND_STATS,
   buildSummary,
   consistencyViolations,
+  generateRunId,
   parseJsonSafe,
   recordResult,
-  runUserId,
   seedConfirmedCommitment,
   userHeaders,
+  userIdFor,
   verifyTargetServer,
 } from "./common.js";
 
@@ -40,6 +43,8 @@ const scenario =
 
 export const options = {
   scenarios: { load: scenario },
+  systemTags: DEFAULT_SYSTEM_TAGS,
+  summaryTrendStats: DEFAULT_TREND_STATS,
   thresholds: {
     me_unexpected_error_rate: ["rate<0.01"],
     me_business_failure_rate: ["rate<0.01"],
@@ -52,12 +57,18 @@ export const options = {
 
 export function setup() {
   const preflight = verifyTargetServer();
-  const seeded = seedConfirmedCommitment(runUserId("load-seed", 0), "load-0");
-  return { preflight, seeded };
+  const runId = generateRunId();
+  const seeded = seedConfirmedCommitment(
+    userIdFor(runId, "load-seed", 0),
+    "load-0",
+    "I promised Priya the roadmap by today.",
+    runId,
+  );
+  return { preflight, runId, seeded };
 }
 
-export default function () {
-  const user = runUserId("load");
+export default function (data) {
+  const user = userIdFor(data.runId, "load");
   const headers = userHeaders(user);
   const noteRes = http.post(
     `${BASE_URL}/notes`,

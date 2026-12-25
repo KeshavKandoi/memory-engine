@@ -2,11 +2,14 @@ import http from "k6/http";
 import { check, sleep } from "k6";
 import {
   BASE_URL,
+  DEFAULT_SYSTEM_TAGS,
+  DEFAULT_TREND_STATS,
   buildSummary,
+  generateRunId,
   parseJsonSafe,
   recordResult,
-  runUserId,
   userHeaders,
+  userIdFor,
   verifyTargetServer,
 } from "./common.js";
 
@@ -17,6 +20,8 @@ const SLEEP_SECONDS = Number(__ENV.SLEEP_SECONDS || 0.2);
 export const options = {
   vus: VUS,
   duration: DURATION,
+  systemTags: DEFAULT_SYSTEM_TAGS,
+  summaryTrendStats: DEFAULT_TREND_STATS,
   thresholds: {
     me_unexpected_error_rate: ["rate<0.005"],
     me_business_failure_rate: ["rate<0.005"],
@@ -28,11 +33,13 @@ export const options = {
 };
 
 export function setup() {
-  return verifyTargetServer();
+  const preflight = verifyTargetServer();
+  const runId = generateRunId();
+  return { preflight, runId };
 }
 
-export default function () {
-  const headers = userHeaders(runUserId("soak"));
+export default function (data) {
+  const headers = userHeaders(userIdFor(data.runId, "soak"));
   const res = http.post(
     `${BASE_URL}/notes`,
     JSON.stringify({ content: "I promised Priya the roadmap by today." }),

@@ -3,13 +3,16 @@ import { check } from "k6";
 import { Counter } from "k6/metrics";
 import {
   BASE_URL,
-  RUN_ID,
-  WORKLOAD_PROFILE,
+  DEFAULT_SYSTEM_TAGS,
+  DEFAULT_TREND_STATS,
   buildSummary,
   consistencyViolations,
+  generateRunId,
+  getHeaderCaseInsensitive,
   parseJsonSafe,
   recordResult,
   userHeaders,
+  userIdFor,
   verifyTargetServer,
 } from "./common.js";
 
@@ -34,19 +37,6 @@ const otherErrors = new Counter("me_confirm_other_errors");
 
 let diagnosticsLogged = 0;
 
-function getHeaderCaseInsensitive(headers, name) {
-  if (!headers) {
-    return null;
-  }
-  const target = name.toLowerCase();
-  for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === target) {
-      return headers[key];
-    }
-  }
-  return null;
-}
-
 function logDiagnostic(status, code, message, detail) {
   if (diagnosticsLogged >= MAX_DIAGNOSTICS_PER_VU) {
     return;
@@ -68,11 +58,9 @@ function logDiagnostic(status, code, message, detail) {
   );
 }
 
-function buildEffectiveRunId() {
-  return __ENV.RUN_ID || `run-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
-}
-
 export const options = {
+  systemTags: DEFAULT_SYSTEM_TAGS,
+  summaryTrendStats: DEFAULT_TREND_STATS,
   scenarios: {
     confirm_race: {
       executor: "per-vu-iterations",
@@ -97,11 +85,8 @@ export const options = {
 
 export function setup() {
   const preflight = verifyTargetServer();
-  const runId = buildEffectiveRunId();
-  const userId =
-    WORKLOAD_PROFILE === "hot_user"
-      ? `${runId}-confirm-race-hot-user`
-      : `${runId}-confirm-race-vu-0`;
+  const runId = generateRunId();
+  const userId = userIdFor(runId, "confirm-race", 0);
   const headers = userHeaders(userId);
   const note = http.post(
     `${BASE_URL}/notes`,
@@ -283,9 +268,7 @@ export function teardown(data) {
 }
 
 export function handleSummary(data) {
-  const effectiveRunId = (data.setup_data && data.setup_data.runId) || RUN_ID;
   return buildSummary("concurrent_confirm", data, {
-    effective_run_id: effectiveRunId,
     scenario: "per-vu-iterations",
     vus: VUS,
     key_mode: KEY_MODE,

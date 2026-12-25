@@ -2,14 +2,16 @@ import http from "k6/http";
 import { check } from "k6";
 import {
   BASE_URL,
+  DEFAULT_SYSTEM_TAGS,
+  DEFAULT_TREND_STATS,
   EXTRACTION_MODE,
-  RUN_ID,
   buildSummary,
   consistencyViolations,
+  generateRunId,
   parseJsonSafe,
   recordResult,
-  runUserId,
   userHeaders,
+  userIdFor,
   verifyTargetServer,
 } from "./common.js";
 
@@ -19,6 +21,8 @@ const DURATION = __ENV.DURATION || "15s";
 export const options = {
   vus: VUS,
   duration: DURATION,
+  systemTags: DEFAULT_SYSTEM_TAGS,
+  summaryTrendStats: DEFAULT_TREND_STATS,
   thresholds: {
     me_unexpected_error_rate: ["rate==0"],
     me_business_failure_rate: ["rate==0"],
@@ -31,11 +35,13 @@ export const options = {
 };
 
 export function setup() {
-  return verifyTargetServer();
+  const preflight = verifyTargetServer();
+  const runId = generateRunId();
+  return { preflight, runId };
 }
 
-export default function () {
-  const user = runUserId("smoke");
+export default function (data) {
+  const user = userIdFor(data.runId, "smoke");
   const headers = userHeaders(user);
 
   const health = http.get(`${BASE_URL}/health`, { tags: { endpoint: "health" } });
@@ -56,7 +62,9 @@ export default function () {
     "note 201": (r) => r.status === 201,
     "note has id": () => note && typeof note.id === "string",
   });
-  recordResult(noteOk, noteRes.status, false, noteRes.timings.duration, { endpoint: "create_note" });
+  recordResult(noteOk, noteRes.status, false, noteRes.timings.duration, {
+    endpoint: "create_note",
+  });
   if (!noteOk) {
     return;
   }
@@ -69,7 +77,8 @@ export default function () {
   const ext = parseJsonSafe(extRes);
   const extOk = check(extRes, {
     "extract 200": (r) => r.status === 200,
-    "extract returns candidate": () => ext && Array.isArray(ext.candidates) && ext.candidates.length === 1,
+    "extract returns candidate": () =>
+      ext && Array.isArray(ext.candidates) && ext.candidates.length === 1,
   });
   recordResult(extOk, extRes.status, false, extRes.timings.duration, { endpoint: "extract" });
   if (!extOk) {
@@ -77,14 +86,10 @@ export default function () {
   }
 
   const candId = ext.candidates[0].id;
-  const confRes = http.post(
-    `${BASE_URL}/candidates/${candId}/confirm`,
-    JSON.stringify({}),
-    {
-      headers: userHeaders(user, { "Idempotency-Key": `${RUN_ID}-smoke-${__VU}-${__ITER}` }),
-      tags: { endpoint: "confirm" },
-    },
-  );
+  const confRes = http.post(`${BASE_URL}/candidates/${candId}/confirm`, JSON.stringify({}), {
+    headers: userHeaders(user, { "Idempotency-Key": `${data.runId}-smoke-${__VU}-${__ITER}` }),
+    tags: { endpoint: "confirm" },
+  });
   const conf = parseJsonSafe(confRes);
   const confOk = check(confRes, {
     "confirm 201": (r) => r.status === 201,

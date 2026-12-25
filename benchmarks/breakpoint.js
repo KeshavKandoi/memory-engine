@@ -2,11 +2,14 @@ import http from "k6/http";
 import { check } from "k6";
 import {
   BASE_URL,
+  DEFAULT_SYSTEM_TAGS,
+  DEFAULT_TREND_STATS,
   buildSummary,
+  generateRunId,
   parseJsonSafe,
   recordResult,
-  runUserId,
   userHeaders,
+  userIdFor,
   verifyTargetServer,
 } from "./common.js";
 
@@ -16,6 +19,8 @@ const PREALLOCATED_VUS = Number(__ENV.PREALLOCATED_VUS || 50);
 const MAX_VUS = Number(__ENV.MAX_VUS || 300);
 
 export const options = {
+  systemTags: DEFAULT_SYSTEM_TAGS,
+  summaryTrendStats: DEFAULT_TREND_STATS,
   scenarios: {
     breakpoint: {
       executor: "ramping-arrival-rate",
@@ -40,12 +45,14 @@ export const options = {
 };
 
 export function setup() {
-  return verifyTargetServer();
+  const preflight = verifyTargetServer();
+  const runId = generateRunId();
+  return { preflight, runId };
 }
 
-export default function () {
+export default function (data) {
   const res = http.get(`${BASE_URL}/brief`, {
-    headers: userHeaders(runUserId("bp")),
+    headers: userHeaders(userIdFor(data.runId, "bp")),
     tags: { endpoint: "brief" },
   });
   const body = parseJsonSafe(res);

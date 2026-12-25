@@ -2,11 +2,14 @@ import http from "k6/http";
 import { check } from "k6";
 import {
   BASE_URL,
+  DEFAULT_SYSTEM_TAGS,
+  DEFAULT_TREND_STATS,
   buildSummary,
+  generateRunId,
   parseJsonSafe,
   recordResult,
-  runUserId,
   userHeaders,
+  userIdFor,
   verifyTargetServer,
 } from "./common.js";
 
@@ -15,6 +18,8 @@ const SPIKE_VUS = Number(__ENV.SPIKE_VUS || 100);
 const SPIKE_DURATION = __ENV.SPIKE_DURATION || "20s";
 
 export const options = {
+  systemTags: DEFAULT_SYSTEM_TAGS,
+  summaryTrendStats: DEFAULT_TREND_STATS,
   stages: [
     { duration: "15s", target: BASELINE_VUS },
     { duration: "5s", target: SPIKE_VUS },
@@ -32,11 +37,13 @@ export const options = {
 };
 
 export function setup() {
-  return verifyTargetServer();
+  const preflight = verifyTargetServer();
+  const runId = generateRunId();
+  return { preflight, runId };
 }
 
-export default function () {
-  const headers = userHeaders(runUserId("spike"));
+export default function (data) {
+  const headers = userHeaders(userIdFor(data.runId, "spike"));
   const res = http.get(`${BASE_URL}/brief`, { headers, tags: { endpoint: "brief" } });
   const body = parseJsonSafe(res);
   const ok = check(res, {
