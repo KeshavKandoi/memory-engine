@@ -13,12 +13,14 @@ def test_health_and_openapi_docs(client: TestClient) -> None:
 
     docs_html = client.get("/docs")
     assert docs_html.status_code == 200
-    assert '"docExpansion": "none"' in docs_html.text
+    assert '"docExpansion": "list"' in docs_html.text
     assert '"defaultModelsExpandDepth": -1' in docs_html.text
     assert 'href="/static/swagger.css"' in docs_html.text
     css_res = client.get("/static/swagger.css")
     assert css_res.status_code == 200
     assert "text/css" in css_res.headers["content-type"]
+    assert "#f8fafc" in css_res.text
+    assert "#e7edf5" in css_res.text
     assert "#61affe" in css_res.text
     assert "#49cc90" in css_res.text
     assert "#50e3c2" in css_res.text

@@ -46,7 +46,7 @@ def _sanitize_validation_errors(errors: Sequence[Any]) -> list[dict[str, Any]]:
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _SWAGGER_UI_PARAMETERS: dict[str, Any] = {
-    "docExpansion": "none",
+    "docExpansion": "list",
     "defaultModelsExpandDepth": -1,
     "defaultModelExpandDepth": 1,
     "displayRequestDuration": True,
@@ -76,8 +76,8 @@ def create_app(
         description=(
             "A reliable memory API that extracts, confirms and tracks commitments "
             "from conversations with verifiable source evidence.\n\n"
-            "**Quick Start**\n\n"
-            "Create a note → Extract commitments → Confirm a commitment → Retrieve memory\n\n"
+            "> **Quick Start**\n>\n"
+            "> Create a note → Extract commitments → Confirm a commitment → Retrieve memory\n\n"
             "**Request Headers**\n\n"
             "- `X-User-ID`: Identifies the caller "
             "(simulated identity, not production authentication).\n"
