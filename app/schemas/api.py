@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 FieldNameLiteral = Literal["promisor", "recipient", "item", "due_date"]
-ExtractionModeLiteral = Literal["rules", "model", "adaptive"]
+ExtractionModeLiteral = Literal["rules", "model", "model_only", "adaptive"]
 
 
 class ErrorResponse(BaseModel):
@@ -107,6 +107,10 @@ class ExtractNoteResponse(BaseModel):
     unsupported_fields_dropped: int
     rule_latency_ms: float
     model_latency_ms: float
+    model_invoked: bool = False
+    rejected_model_candidates: int = 0
+    accepted_model_candidates: int = 0
+    raw_errors_by_reason: dict[str, int] = Field(default_factory=dict)
     candidates: list[CandidateResponse]
 
 

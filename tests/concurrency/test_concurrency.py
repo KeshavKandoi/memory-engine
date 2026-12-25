@@ -1,3 +1,4 @@
+import contextlib
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
@@ -445,3 +446,129 @@ def test_concurrent_change_feed_writers_and_independent_users(
     with get_session_factory()() as session:
         total = session.execute(select(func.count(ChangeEvent.id))).scalar_one()
         assert total == per_user * len(users)
+
+
+def test_brief_snapshot_consistent_during_concurrent_correction_and_revocation(
+    clean_app_factory,
+    db_settings: Settings,
+) -> None:
+    clean_app_factory()
+    service = _make_service(db_settings)
+    orig = service.create_note(
+        user_id="alice",
+        content="I promised Priya the roadmap by 24 December.",
+    )
+    cand_id = service.extract_note(user_id="alice", note_id=orig.id, mode="rules").candidates[0].id
+    _, confirmed = service.confirm_candidate(
+        user_id="alice",
+        candidate_id=cand_id,
+        idempotency_key="snap-init",
+        request=ConfirmCandidateRequest(),
+    )
+    comm_id = confirmed.commitment.id
+    corr_text = "Moved to 28 December."
+    corr_note = service.create_note(user_id="alice", content=corr_text)
+    d_start = corr_text.index("28 December")
+    barrier = threading.Barrier(3)
+    observed: list[tuple[int, str | None, str | None]] = []
+
+    def reader() -> None:
+        barrier.wait(timeout=10)
+        for _ in range(15):
+            brief = service.get_brief(
+                user_id="alice", brief_date=orig.reference_date.replace(day=30)
+            )
+            for item in brief.items:
+                observed.append((item.version, item.due_date.value, item.due_date.status))
+
+    def corrector() -> None:
+        barrier.wait(timeout=10)
+        with contextlib.suppress(ConflictError, PreconditionFailedError):
+            service.correct_commitment(
+                user_id="alice",
+                commitment_id=comm_id,
+                header_version=1,
+                request=CreateCorrectionRequest(
+                    source_note_id=corr_note.id,
+                    corrected_fields=[
+                        {
+                            "field_name": "due_date",
+                            "value": "2026-12-28",
+                            "span_start": d_start,
+                            "span_end": d_start + len("28 December"),
+                        }
+                    ],
+                ),
+            )
+
+    def revoker() -> None:
+        barrier.wait(timeout=10)
+        service.revoke_note(user_id="alice", note_id=orig.id, reason="retracted")
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f1 = pool.submit(reader)
+        f2 = pool.submit(corrector)
+        f3 = pool.submit(revoker)
+        f1.result()
+        f2.result()
+        f3.result()
+
+    for version, due_val, due_status in observed:
+        assert due_status == "supported"
+        if version == 1:
+            assert due_val == "2026-12-24"
+        elif version == 2:
+            assert due_val == "2026-12-28"
+
+    after = service.get_brief(user_id="alice", brief_date=orig.reference_date.replace(day=30))
+    assert after.items == []
+
+
+def test_duplicate_concurrent_extraction_and_independent_commitments(
+    clean_app_factory,
+    db_settings: Settings,
+) -> None:
+    clean_app_factory()
+    service = _make_service(db_settings)
+    note = service.create_note(
+        user_id="alice",
+        content=(
+            "I promised Priya the roadmap by 24 December.\n"
+            "I promised Priya the budget by 28 December."
+        ),
+    )
+    barrier = threading.Barrier(6)
+
+    def do_extract(_idx: int) -> list[UUID]:
+        barrier.wait(timeout=10)
+        res = service.extract_note(user_id="alice", note_id=note.id, mode="rules")
+        return [c.id for c in res.candidates]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(do_extract, range(6)))
+
+    assert all(len(ids) == 2 for ids in results)
+    assert len({tuple(ids) for ids in results}) == 1
+    cand_a, cand_b = results[0]
+
+    barrier2 = threading.Barrier(2)
+
+    def confirm_one(cid: UUID, key: str) -> UUID:
+        barrier2.wait(timeout=10)
+        _, body = service.confirm_candidate(
+            user_id="alice",
+            candidate_id=cid,
+            idempotency_key=key,
+            request=ConfirmCandidateRequest(),
+        )
+        return body.commitment.id
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fa = pool.submit(confirm_one, cand_a, "indep-a")
+        fb = pool.submit(confirm_one, cand_b, "indep-b")
+        comm_a, comm_b = fa.result(), fb.result()
+
+    assert comm_a != comm_b
+    with get_session_factory()() as session:
+        assert session.execute(select(func.count(Commitment.id))).scalar_one() == 2
+        assert session.execute(select(func.count(Task.id))).scalar_one() == 2

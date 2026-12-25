@@ -12,7 +12,9 @@ from app.config import Settings
 from app.database import get_engine, reset_engine
 from app.main import create_app
 
-DEFAULT_TEST_DB_URL = "postgresql+psycopg://nile:nile@127.0.0.1:55432/nile_memory"
+DEFAULT_TEST_DB_URL = (
+    "postgresql+psycopg://memory_engine:memory_engine@127.0.0.1:5432/memory_engine"
+)
 
 TRUNCATE_SQL = (
     "TRUNCATE TABLE change_events, user_change_cursors, idempotency_keys, "
@@ -47,7 +49,10 @@ def test_database_url() -> str:
 @pytest.fixture(scope="session")
 def ensure_postgres_schema(test_database_url: str) -> Generator[str, None, None]:
     if not postgres_is_available(test_database_url):
-        pytest.skip(f"PostgreSQL is not reachable at {test_database_url}")
+        msg = f"PostgreSQL is not reachable at {test_database_url}"
+        if os.environ.get("REQUIRE_POSTGRES") == "1":
+            pytest.fail(msg)
+        pytest.skip(msg)
     os.environ["DATABASE_URL"] = test_database_url
     from alembic import command
     from alembic.config import Config

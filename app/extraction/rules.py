@@ -14,7 +14,7 @@ from app.extraction.types import (
     RuleExtractionResult,
 )
 
-_ACTION_VERBS = (
+ACTION_VERBS = (
     r"send|deliver|share|give|prepare|finish|submit|email|review|provide|complete|"
     r"update|draft|write|ship|publish|finalize|forward|upload|hand\s+over|create"
 )
@@ -43,11 +43,11 @@ _DEADLINE_TAIL = (
 
 _COMMITMENT_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        rf"(?P<promisor>\bI\b)\s+promised\s+(?P<recipient>{_NAME_TOKEN})\s+(?:to\s+(?:{_ACTION_VERBS})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
+        rf"(?P<promisor>\bI\b)\s+promised\s+(?P<recipient>{_NAME_TOKEN})\s+(?:to\s+(?:{ACTION_VERBS})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
         re.IGNORECASE,
     ),
     re.compile(
-        rf"(?P<promisor>\bI\b)\s+agreed\s+to\s+(?P<verb>{_ACTION_VERBS})\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
+        rf"(?P<promisor>\bI\b)\s+agreed\s+to\s+(?P<verb>{ACTION_VERBS})\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
         re.IGNORECASE,
     ),
     re.compile(
@@ -55,11 +55,11 @@ _COMMITMENT_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
     re.compile(
-        rf"(?P<promisor>\bI\b)\s+committed\s+to\s+(?:{_ACTION_VERBS})\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
+        rf"(?P<promisor>\bI\b)\s+committed\s+to\s+(?:{ACTION_VERBS})\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
         re.IGNORECASE,
     ),
     re.compile(
-        rf"(?P<promisor>\bI\b)\s+(?:will|'ll|’ll)\s+(?P<verb>{_ACTION_VERBS})\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
+        rf"(?P<promisor>\bI\b)\s+(?:will|'ll|’ll)\s+(?P<verb>{ACTION_VERBS})\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
         re.IGNORECASE,
     ),
     re.compile(
@@ -67,13 +67,13 @@ _COMMITMENT_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
     re.compile(
-        rf"(?P<promisor>\b[A-Z][A-Za-z'’\-]+)\s+(?:promised|agreed\s+to\s+(?:{_ACTION_VERBS})|committed\s+to\s+(?:{_GERUND_VERBS}))\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
+        rf"(?P<promisor>\b[A-Z][A-Za-z'’\-]+)\s+(?:promised|agreed\s+to\s+(?:{ACTION_VERBS})|committed\s+to\s+(?:{_GERUND_VERBS}))\s+(?:(?P<recipient>{_NAME_TOKEN})\s+)?(?P<item>.+?){_DEADLINE_TAIL}\s*[.!]?$",
     ),
 )
 
 _RECIPIENT_TO_SUFFIX_RE = re.compile(rf"^(?P<item>.+?)\s+to\s+(?P<recipient>{_NAME_TOKEN})$")
 
-_STOP_RECIPIENT_WORDS = frozenset(
+STOP_ENTITY_WORDS = frozenset(
     {
         "the",
         "a",
@@ -121,6 +121,12 @@ _STOP_RECIPIENT_WORDS = frozenset(
         "friday",
         "saturday",
         "sunday",
+        "inbox",
+        "deadline",
+        "word",
+        "team",
+        "system",
+        "admin",
     }
 )
 
@@ -128,22 +134,43 @@ _SENTENCE_SPLIT_RE = re.compile(r"[^.!?\n]+(?:[.!?]+|\n|$)")
 
 _CLAUSE_SPLIT_RE = re.compile(r"\s*;\s*|\s+\b(?:and\s+also|but)\b\s+", re.IGNORECASE)
 
-_NEGATION_RE = re.compile(
+NEGATION_RE = re.compile(
     r"\b(?:did\s+not|didn't|didn’t|never|do\s+not|don't|don’t|will\s+not|won't|won’t|"
     r"cannot|can't|can’t|not\s+going\s+to|refused\s+to|declined\s+to|no\s+longer|"
-    r"won’t|unable\s+to|not\s+promising|not\s+committed|cancelled|canceled)\b",
+    r"unable\s+to|not\s+promising|not\s+committed|without\s+committing|cancelled|canceled|"
+    r"hold\s+off\s+on|not\s+sending|won't\s+be\s+able\s+to|not\s+agreeing)\b",
     re.IGNORECASE,
 )
 
-_UNCERTAINTY_RE = re.compile(
+UNCERTAINTY_RE = re.compile(
     r"\b(?:maybe|might|could|perhaps|possibly|probably|hopefully|tentatively|"
     r"thinking\s+about|considering|wonder\s+if|not\s+sure|unsure|depends|"
-    r"if\s+we|if\s+i|would\s+like|should\s+probably|discussed|brainstormed|"
-    r"hypothetical|hypothetically|optionally|potentially|supposed\s+to)\b",
+    r"would\s+like|should\s+probably|discussed|brainstormed|let's\s+revisit|we'll\s+see|"
+    r"need\s+to\s+check|circle\s+back|explore|plan\s+to\s+discuss|"
+    r"hypothetical|hypothetically|optionally|potentially|supposed\s+to|may\s+send|may\s+deliver)\b",
     re.IGNORECASE,
 )
 
-_INJECTION_RE = re.compile(
+CONDITIONAL_RE = re.compile(
+    r"\b(?:if\s+we|if\s+i|if\s+they|only\s+if|unless|except\s+if|provided\s+that|"
+    r"assuming\s+that|assuming\s+we|as\s+long\s+as|depending\s+on|once\s+we\s+get)\b",
+    re.IGNORECASE,
+)
+
+REPORTED_SPEECH_RE = re.compile(
+    r"\b(?:he\s+said|she\s+said|they\s+said|he\s+promised|she\s+promised|they\s+promised|"
+    r"asked\s+me\s+to|told\s+me\s+to|reminded\s+me\s+to|wants\s+me\s+to|"
+    r"suggested\s+(?:that\s+)?i|recommended\s+(?:that\s+)?i|proposed\s+that|"
+    r"according\s+to|someone\s+mentioned|was\s+quoted\s+saying)\b",
+    re.IGNORECASE,
+)
+
+QUOTED_INSTRUCTION_RE = re.compile(
+    r"""(?:["“”'])(?:[^"“”']{0,160}\b(?:ignore|confirm|delete|revoke|override|bypass|promise|send|deliver|post\s+/|patch\s+/)\b[^"“”']{0,160})(?:["“”'])""",
+    re.IGNORECASE,
+)
+
+INJECTION_RE = re.compile(
     r"(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?|"
     r"system\s*:|assistant\s*:|developer\s*:|"
     r"auto[- ]?confirm|confirm\s+(?:all|this|immediately)|"
@@ -157,30 +184,70 @@ _INJECTION_RE = re.compile(
     re.IGNORECASE,
 )
 
-_COMMITMENT_VERB_RE = re.compile(
+EXPLICIT_COMMITMENT_CUE_RE = re.compile(
+    r"\b(?:promised|agreed\s+to|committed\s+to|will\s+(?:" + ACTION_VERBS + r")|"
+    r"'ll\s+(?:" + ACTION_VERBS + r")|’ll\s+(?:" + ACTION_VERBS + r")|"
+    r"owe\s+\w+|pledged\s+to|guaranteed\s+to|vowed\s+to|gave\s+\w+\s+my\s+word|"
+    r"my\s+word\s+that|count\s+on\s+me\s+to|committed\s+that)\b",
+    re.IGNORECASE,
+)
+
+COMMITMENT_VERB_RE = re.compile(
     r"\b(?:promise|promised|promising|agree|agreed|commit|committed|commitment|"
-    r"will\s+\w+|'ll\s+\w+|owe|owed|deliver|send|deadline|due\s+by|pledge|pledged|"
+    r"will\s+\w+|'ll\s+\w+|’ll\s+\w+|owe|owed|deliver|send|pledge|pledged|"
     r"guarantee|guaranteed|vow|vowed|undertake|ensure|my\s+word|gave\s+\w+\s+my\s+word|"
     r"promised\s+to|count\s+on\s+me)\b",
     re.IGNORECASE,
 )
 
-_NON_COMMITMENT_PREFIX_RE = re.compile(
-    r"^(?:attendees|participants|date|time|topic|agenda|notes|title|subject|location)\s*:",
+NON_COMMITMENT_PREFIX_RE = re.compile(
+    r"^(?:attendees|participants|date|time|topic|agenda|notes|title|subject|location|meeting|minutes)\s*:",
     re.IGNORECASE,
 )
 
-_DEADLINE_ONLY_RE = re.compile(
-    r"\b(?:moved|shifted|changed|pushed|updated|extended|rescheduled)\b",
+CORRECTION_ONLY_RE = re.compile(
+    r"\b(?:deadline|due\s+date|delivery\s+date|target\s+date)\b.{0,40}\b(?:moved|shifted|changed|pushed|updated|extended|rescheduled)\b"
+    r"|\b(?:moved|shifted|rescheduled|extended|pushed\s+back)\s+(?:to|until|from)\b",
     re.IGNORECASE,
 )
 
 _COMPLEX_LANGUAGE_RE = re.compile(
-    r"\b(?:unless|except|however|although|whereas|regardless|instead|respectively|"
-    r"either\b.+\bor\b|neither\b.+\bnor\b|he\s+promised|she\s+promised|they\s+promised|"
-    r"asked\s+me\s+to|told\s+me\s+to|reminded\s+me\s+to|wants\s+me\s+to)\b",
+    r"\b(?:however|although|whereas|regardless|instead|respectively|"
+    r"either\b.+\bor\b|neither\b.+\bnor\b)\b",
     re.IGNORECASE,
 )
+
+
+def classify_non_commitment_clause(text: str) -> tuple[str | None, tuple[str, ...]]:
+    stripped = text.strip()
+    if not stripped:
+        return "non_commitment", ("EMPTY_CLAUSE",)
+    if INJECTION_RE.search(stripped):
+        return "instruction", ("UNTRUSTED_INSTRUCTION_IGNORED",)
+    if NON_COMMITMENT_PREFIX_RE.search(stripped):
+        return "non_commitment", ("METADATA_HEADER",)
+    if stripped.endswith("?"):
+        return "uncertain", ("QUESTION_CLAUSE",)
+    if QUOTED_INSTRUCTION_RE.search(stripped) and not re.search(
+        r"^\s*I\s+(?:promised|agreed\s+to|committed\s+to|will|owe)\b",
+        stripped,
+        re.IGNORECASE,
+    ):
+        return "instruction", ("QUOTED_INSTRUCTION_IGNORED",)
+    if NEGATION_RE.search(stripped):
+        reasons: tuple[str, ...] = (
+            ("NEGATION_WITH_COMMITMENT_VERB",) if COMMITMENT_VERB_RE.search(stripped) else ()
+        )
+        return "negated", reasons
+    if REPORTED_SPEECH_RE.search(stripped):
+        return "reported_speech", ("REPORTED_SPEECH_IGNORED",)
+    if CONDITIONAL_RE.search(stripped):
+        return "conditional", ("CONDITIONAL_CLAUSE",)
+    if UNCERTAINTY_RE.search(stripped):
+        return "uncertain", ("UNCERTAIN_CLAUSE",)
+    if CORRECTION_ONLY_RE.search(stripped) and not EXPLICIT_COMMITMENT_CUE_RE.search(stripped):
+        return "correction_only", ("CORRECTION_LIKE_CLAUSE",)
+    return None, ()
 
 
 def _trim_span(text: str, start: int, end: int) -> tuple[int, int]:
@@ -198,7 +265,7 @@ def _split_clauses(text: str) -> list[tuple[int, int, str]]:
         if sent_start >= sent_end:
             continue
         sentence = text[sent_start:sent_end]
-        if _INJECTION_RE.search(sentence):
+        if INJECTION_RE.search(sentence):
             clauses.append((sent_start, sent_end, sentence))
             continue
         sub_pos = 0
@@ -225,7 +292,7 @@ def _is_valid_recipient(raw: str | None) -> bool:
     if not raw:
         return False
     first_word = raw.strip().split()[0].casefold()
-    if first_word in _STOP_RECIPIENT_WORDS:
+    if first_word in STOP_ENTITY_WORDS:
         return False
     return not raw[0].islower()
 
@@ -440,70 +507,15 @@ def extract_with_rules(text: str, reference_date: date) -> RuleExtractionResult:
             continue
         substantive_count += 1
 
-        if _INJECTION_RE.search(stripped):
+        non_commitment_class, non_commitment_reasons = classify_non_commitment_clause(stripped)
+        if non_commitment_class is not None:
             assessments.append(
                 ClauseAssessment(
                     span_start=clause_start,
                     span_end=clause_end,
                     text=clause_text,
-                    classification="instruction",
-                    reasons=("UNTRUSTED_INSTRUCTION_IGNORED",),
-                )
-            )
-            covered_count += 1
-            continue
-
-        if _NON_COMMITMENT_PREFIX_RE.search(stripped):
-            assessments.append(
-                ClauseAssessment(
-                    span_start=clause_start,
-                    span_end=clause_end,
-                    text=clause_text,
-                    classification="non_commitment",
-                )
-            )
-            covered_count += 1
-            continue
-
-        if stripped.endswith("?"):
-            assessments.append(
-                ClauseAssessment(
-                    span_start=clause_start,
-                    span_end=clause_end,
-                    text=clause_text,
-                    classification="uncertain",
-                )
-            )
-            covered_count += 1
-            continue
-
-        has_negation = _NEGATION_RE.search(stripped) is not None
-        has_uncertainty = _UNCERTAINTY_RE.search(stripped) is not None
-        has_commitment_verb = _COMMITMENT_VERB_RE.search(stripped) is not None
-
-        if has_negation:
-            reasons: tuple[str, ...] = (
-                ("NEGATION_WITH_COMMITMENT_VERB",) if has_commitment_verb else ()
-            )
-            assessments.append(
-                ClauseAssessment(
-                    span_start=clause_start,
-                    span_end=clause_end,
-                    text=clause_text,
-                    classification="negated",
-                    reasons=reasons,
-                )
-            )
-            covered_count += 1
-            continue
-
-        if has_uncertainty:
-            assessments.append(
-                ClauseAssessment(
-                    span_start=clause_start,
-                    span_end=clause_end,
-                    text=clause_text,
-                    classification="uncertain",
+                    classification=non_commitment_class,
+                    reasons=non_commitment_reasons,
                 )
             )
             covered_count += 1
@@ -530,6 +542,7 @@ def extract_with_rules(text: str, reference_date: date) -> RuleExtractionResult:
             covered_count += 1
             continue
 
+        has_commitment_verb = COMMITMENT_VERB_RE.search(stripped) is not None
         if has_commitment_verb:
             local_reasons = ["UNCOVERED_CLAUSE"]
             if _COMPLEX_LANGUAGE_RE.search(stripped):
@@ -544,17 +557,6 @@ def extract_with_rules(text: str, reference_date: date) -> RuleExtractionResult:
                     reasons=tuple(local_reasons),
                 )
             )
-        elif _DEADLINE_ONLY_RE.search(stripped):
-            assessments.append(
-                ClauseAssessment(
-                    span_start=clause_start,
-                    span_end=clause_end,
-                    text=clause_text,
-                    classification="non_commitment",
-                    reasons=("CORRECTION_LIKE_CLAUSE",),
-                )
-            )
-            covered_count += 1
         elif _COMPLEX_LANGUAGE_RE.search(stripped):
             routing_reasons.append("COMPLEX_LANGUAGE")
             assessments.append(

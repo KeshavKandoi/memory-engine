@@ -1,31 +1,39 @@
 import http from "k6/http";
 import { check } from "k6";
+import { Counter } from "k6/metrics";
+import {
+  BASE_URL,
+  buildSummary,
+  consistencyViolations,
+  parseJsonSafe,
+  recordResult,
+  runUserId,
+  seedConfirmedCommitment,
+  userHeaders,
+  verifyTargetServer,
+} from "./common.js";
 
-const BASE_URL = __ENV.BASE_URL || "http://127.0.0.1:8000";
+const VUS = Number(__ENV.VUS || 20);
+const updated200 = new Counter("me_patch_200");
+const conflict412 = new Counter("me_patch_412");
 
 export const options = {
-  vus: 20,
-  iterations: 20,
+  vus: VUS,
+  iterations: VUS,
+  thresholds: {
+    me_unexpected_error_rate: ["rate==0"],
+    me_consistency_violations: ["count==0"],
+    me_patch_200: ["count==1"],
+    me_patch_412: [`count==${VUS - 1}`],
+    checks: ["rate==1"],
+  },
 };
 
 export function setup() {
-  const headers = { "Content-Type": "application/json", "X-User-ID": "ver-race-user" };
-  const note = http.post(
-    `${BASE_URL}/notes`,
-    JSON.stringify({ content: "I promised Priya the roadmap by today." }),
-    { headers },
-  );
-  const ext = http.post(
-    `${BASE_URL}/notes/${note.json("id")}/extract`,
-    JSON.stringify({ mode: "rules" }),
-    { headers },
-  );
-  const conf = http.post(
-    `${BASE_URL}/candidates/${ext.json("candidates.0.id")}/confirm`,
-    JSON.stringify({}),
-    { headers: { ...headers, "Idempotency-Key": "ver-race-init" } },
-  );
-  return { commitmentId: conf.json("commitment.id") };
+  const preflight = verifyTargetServer();
+  const userId = runUserId("ver-race", 0);
+  const seeded = seedConfirmedCommitment(userId, "ver-race");
+  return { preflight, userId, commitmentId: seeded.commitmentId };
 }
 
 export default function (data) {
@@ -33,14 +41,36 @@ export default function (data) {
     `${BASE_URL}/commitments/${data.commitmentId}`,
     JSON.stringify({ task_status: "completed" }),
     {
-      headers: {
-        "Content-Type": "application/json",
-        "X-User-ID": "ver-race-user",
-        "If-Match": '"1"',
-      },
+      headers: userHeaders(data.userId, { "If-Match": '"1"' }),
+      tags: { endpoint: "patch_race" },
     },
   );
+  const body = parseJsonSafe(res);
+  if (res.status === 200 && body && body.version === 2) {
+    updated200.add(1);
+    recordResult(true, 200, false, res.timings.duration, { endpoint: "patch_race" });
+  } else if (res.status === 412) {
+    conflict412.add(1);
+    recordResult(true, 412, true, res.timings.duration, { endpoint: "patch_race" });
+  } else {
+    consistencyViolations.add(1);
+    recordResult(false, res.status, false, res.timings.duration, { endpoint: "patch_race" });
+  }
   check(res, {
-    "200 or expected 412": (r) => r.status === 200 || r.status === 412,
+    "expected 200 or 412": () => res.status === 200 || res.status === 412,
   });
+}
+
+export function teardown(data) {
+  const res = http.get(`${BASE_URL}/commitments/${data.commitmentId}`, {
+    headers: userHeaders(data.userId),
+    tags: { endpoint: "teardown_commitment" },
+  });
+  if (res.status !== 200 || res.json("version") !== 2) {
+    throw new Error(`Teardown invariant violation: expected version 2, got ${res.status} / ${res.body}`);
+  }
+}
+
+export function handleSummary(data) {
+  return buildSummary("concurrent_version_conflict", data, { vus: VUS });
 }

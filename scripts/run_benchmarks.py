@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,9 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.database import get_engine, reset_engine
+from app.exceptions import ConflictError
 from app.main import create_app
+from app.schemas.api import ConfirmCandidateRequest, CreateCorrectionRequest, PatchCommitmentRequest
 
 
 def _percentile(sorted_vals: list[float], pct: float) -> float | None:
@@ -45,7 +48,19 @@ def _summarize_latencies(latencies_ms: list[float], elapsed_s: float) -> dict[st
     }
 
 
-def _collect_pg_stats(dsn: str) -> dict[str, Any]:
+def _git_commit() -> str:
+    with contextlib.suppress(Exception):
+        return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
+    return "unavailable"
+
+
+def _ollama_version() -> str:
+    with contextlib.suppress(Exception):
+        return subprocess.check_output(["ollama", "--version"], text=True).strip()
+    return "unavailable"
+
+
+def _collect_pg_stats(dsn: str, hot_user: str) -> dict[str, Any]:
     with psycopg.connect(dsn) as conn:
         db_row = conn.execute(
             "SELECT xact_commit, xact_rollback, blks_read, blks_hit, deadlocks, "
@@ -59,16 +74,18 @@ def _collect_pg_stats(dsn: str) -> dict[str, Any]:
         explain_brief = conn.execute(
             "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
             "SELECT id, due_date_value FROM commitments "
-            "WHERE user_id = 'user-heavy-0001' AND support_status = 'supported' "
+            "WHERE user_id = %s AND support_status = 'supported' "
             "AND status = 'confirmed' "
             "AND (due_date_value <= CURRENT_DATE OR due_date_value IS NULL) "
-            "ORDER BY due_date_value ASC NULLS LAST, id ASC"
+            "ORDER BY due_date_value ASC NULLS LAST, id ASC",
+            (hot_user,),
         ).fetchone()[0]
         explain_changes = conn.execute(
             "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
             "SELECT id, position FROM change_events "
-            "WHERE user_id = 'user-heavy-0001' AND position > 0 "
-            "ORDER BY position ASC LIMIT 100"
+            "WHERE user_id = %s AND position > 0 "
+            "ORDER BY position ASC LIMIT 100",
+            (hot_user,),
         ).fetchone()[0]
     blks_read = int(db_row[2] or 0)
     blks_hit = int(db_row[3] or 0)
@@ -105,19 +122,27 @@ def _collect_hardware() -> dict[str, Any]:
     }
 
 
-def run_benchmark(database_url: str, operations: int, concurrency: int) -> dict[str, Any]:
+def run_benchmark(
+    database_url: str,
+    operations: int,
+    concurrency: int,
+    hot_user: str = "user-hot-0001",
+    extraction_mode: str = "rules",
+) -> dict[str, Any]:
     dsn = database_url.replace("postgresql+psycopg://", "postgresql://", 1)
     cfg = Settings(
         database_url=database_url,
         database_pool_size=20,
         database_max_overflow=20,
+        database_pool_timeout=10,
+        extraction_mode=extraction_mode,
         ollama_enabled=False,
     )
     reset_engine(cfg)
     app = create_app(settings=cfg)
     service = app.state.memory_service
 
-    pg_before = _collect_pg_stats(dsn)
+    pg_before = _collect_pg_stats(dsn, hot_user)
     proc = psutil.Process(os.getpid())
     cpu_before = proc.cpu_times()
     rss_before = proc.memory_info().rss
@@ -132,17 +157,26 @@ def run_benchmark(database_url: str, operations: int, concurrency: int) -> dict[
         )
         cold_latencies.append((time.perf_counter() - t0) * 1000)
         assert r.status_code == 201
+        for _ in range(10):
+            client.get("/brief", headers={"X-User-ID": hot_user})
 
-        for i in range(10):
-            client.get("/brief", headers={"X-User-ID": "user-heavy-0001"})
-            if i == 0:
-                pass
-
-    note_lats: list[float] = []
-    extract_lats: list[float] = []
-    confirm_lats: list[float] = []
-    brief_lats: list[float] = []
-    changes_lats: list[float] = []
+    lats: dict[str, list[float]] = {
+        name: []
+        for name in (
+            "create_note",
+            "get_note",
+            "extract",
+            "list_candidates",
+            "confirm_candidate",
+            "idempotent_replay",
+            "get_commitment",
+            "patch_commitment",
+            "correct_commitment",
+            "revoke_note",
+            "get_brief_hot_user",
+            "get_changes_hot_user",
+        )
+    }
     unexpected_errors = 0
 
     wall_start = time.perf_counter()
@@ -150,30 +184,84 @@ def run_benchmark(database_url: str, operations: int, concurrency: int) -> dict[
         uid = f"bench-user-{i % 10}"
         t0 = time.perf_counter()
         note = service.create_note(user_id=uid, content="I promised Priya the roadmap by today.")
-        note_lats.append((time.perf_counter() - t0) * 1000)
+        lats["create_note"].append((time.perf_counter() - t0) * 1000)
 
         t0 = time.perf_counter()
-        ext = service.extract_note(user_id=uid, note_id=note.id, mode="rules")
-        extract_lats.append((time.perf_counter() - t0) * 1000)
+        service.get_note(user_id=uid, note_id=note.id)
+        lats["get_note"].append((time.perf_counter() - t0) * 1000)
 
         t0 = time.perf_counter()
-        from app.schemas.api import ConfirmCandidateRequest
+        ext = service.extract_note(user_id=uid, note_id=note.id, mode=extraction_mode)
+        lats["extract"].append((time.perf_counter() - t0) * 1000)
 
+        t0 = time.perf_counter()
+        service.list_note_candidates(user_id=uid, note_id=note.id)
+        lats["list_candidates"].append((time.perf_counter() - t0) * 1000)
+
+        t0 = time.perf_counter()
+        _, conf = service.confirm_candidate(
+            user_id=uid,
+            candidate_id=ext.candidates[0].id,
+            idempotency_key=f"bench-k-{i}",
+            request=ConfirmCandidateRequest(),
+        )
+        lats["confirm_candidate"].append((time.perf_counter() - t0) * 1000)
+
+        t0 = time.perf_counter()
         service.confirm_candidate(
             user_id=uid,
             candidate_id=ext.candidates[0].id,
             idempotency_key=f"bench-k-{i}",
             request=ConfirmCandidateRequest(),
         )
-        confirm_lats.append((time.perf_counter() - t0) * 1000)
+        lats["idempotent_replay"].append((time.perf_counter() - t0) * 1000)
+
+        comm_id = conf.commitment.id
+        t0 = time.perf_counter()
+        service.get_commitment(user_id=uid, commitment_id=comm_id)
+        lats["get_commitment"].append((time.perf_counter() - t0) * 1000)
 
         t0 = time.perf_counter()
-        service.get_brief(user_id="user-heavy-0001")
-        brief_lats.append((time.perf_counter() - t0) * 1000)
+        patched = service.patch_commitment(
+            user_id=uid,
+            commitment_id=comm_id,
+            expected_version=1,
+            request=PatchCommitmentRequest(task_status="completed"),
+        )
+        lats["patch_commitment"].append((time.perf_counter() - t0) * 1000)
+
+        corr_text = "Moved to 28 December."
+        corr_note = service.create_note(user_id=uid, content=corr_text)
+        t0 = time.perf_counter()
+        service.correct_commitment(
+            user_id=uid,
+            commitment_id=comm_id,
+            header_version=patched.version,
+            request=CreateCorrectionRequest(
+                source_note_id=corr_note.id,
+                corrected_fields=[
+                    {
+                        "field_name": "due_date",
+                        "value": "2026-12-28",
+                        "span_start": corr_text.index("28 December"),
+                        "span_end": corr_text.index("28 December") + len("28 December"),
+                    }
+                ],
+            ),
+        )
+        lats["correct_commitment"].append((time.perf_counter() - t0) * 1000)
 
         t0 = time.perf_counter()
-        service.get_changes(user_id="user-heavy-0001", limit=100)
-        changes_lats.append((time.perf_counter() - t0) * 1000)
+        service.revoke_note(user_id=uid, note_id=note.id, reason="bench_cleanup")
+        lats["revoke_note"].append((time.perf_counter() - t0) * 1000)
+
+        t0 = time.perf_counter()
+        service.get_brief(user_id=hot_user)
+        lats["get_brief_hot_user"].append((time.perf_counter() - t0) * 1000)
+
+        t0 = time.perf_counter()
+        service.get_changes(user_id=hot_user, limit=100)
+        lats["get_changes_hot_user"].append((time.perf_counter() - t0) * 1000)
     wall_elapsed = time.perf_counter() - wall_start
 
     race_note = service.create_note(
@@ -181,11 +269,7 @@ def run_benchmark(database_url: str, operations: int, concurrency: int) -> dict[
         content="I promised Priya the roadmap by today.",
     )
     race_cand = (
-        service.extract_note(
-            user_id="bench-race",
-            note_id=race_note.id,
-            mode="rules",
-        )
+        service.extract_note(user_id="bench-race", note_id=race_note.id, mode="rules")
         .candidates[0]
         .id
     )
@@ -197,9 +281,6 @@ def run_benchmark(database_url: str, operations: int, concurrency: int) -> dict[
 
     def race_confirm(idx: int) -> None:
         nonlocal confirm_409, confirm_201, unexpected_errors
-        from app.exceptions import ConflictError
-        from app.schemas.api import ConfirmCandidateRequest
-
         barrier.wait(timeout=15)
         t0 = time.perf_counter()
         try:
@@ -229,7 +310,7 @@ def run_benchmark(database_url: str, operations: int, concurrency: int) -> dict[
 
     cpu_after = proc.cpu_times()
     rss_after = proc.memory_info().rss
-    pg_after = _collect_pg_stats(dsn)
+    pg_after = _collect_pg_stats(dsn, hot_user)
 
     with psycopg.connect(dsn) as conn:
         wal_diff = conn.execute(
@@ -246,13 +327,19 @@ def run_benchmark(database_url: str, operations: int, concurrency: int) -> dict[
         ).fetchone()[0]
         note_total = conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
         comm_total = conn.execute("SELECT COUNT(*) FROM commitments").fetchone()[0]
+        user_total = conn.execute("SELECT COUNT(DISTINCT user_id) FROM notes").fetchone()[0]
 
     total_time = max(wall_elapsed + race_elapsed, 0.001)
     cpu_sec = (cpu_after.user - cpu_before.user) + (cpu_after.system - cpu_before.system)
-    pool_obj = get_engine().pool
 
     return {
+        "benchmark_name": "direct_service_database_benchmark",
+        "timestamp": datetime.now(UTC).isoformat(),
+        "git_commit": _git_commit(),
         "hardware": _collect_hardware(),
+        "ollama_version": _ollama_version(),
+        "model_name": cfg.ollama_model if cfg.ollama_enabled else None,
+        "extraction_mode": extraction_mode,
         "pool_config": {
             "pool_size": cfg.database_pool_size,
             "max_overflow": cfg.database_max_overflow,
@@ -261,16 +348,13 @@ def run_benchmark(database_url: str, operations: int, concurrency: int) -> dict[
         "dataset_totals": {
             "notes": int(note_total),
             "commitments": int(comm_total),
+            "distinct_stored_users": int(user_total),
         },
         "operations_per_endpoint": operations,
         "cold_start_note_ms": round(cold_latencies[0], 3),
         "steady_state_wall_s": round(wall_elapsed, 3),
         "endpoints": {
-            "create_note": _summarize_latencies(note_lats, wall_elapsed),
-            "extract_rules": _summarize_latencies(extract_lats, wall_elapsed),
-            "confirm_candidate": _summarize_latencies(confirm_lats, wall_elapsed),
-            "get_brief_heavy_user": _summarize_latencies(brief_lats, wall_elapsed),
-            "get_changes_heavy_user": _summarize_latencies(changes_lats, wall_elapsed),
+            **{k: _summarize_latencies(v, wall_elapsed) for k, v in lats.items()},
             "concurrent_confirm_diff_keys": {
                 **_summarize_latencies(confirm_lats_race, race_elapsed),
                 "concurrency": concurrency,
@@ -298,29 +382,39 @@ def run_benchmark(database_url: str, operations: int, concurrency: int) -> dict[
             "explain_changes_node_type": pg_after["explain_changes_node_type"],
         },
         "resources": {
+            "scope": "benchmark_python_process_only",
             "app_cpu_pct": round((cpu_sec / total_time) * 100, 2),
             "app_rss_start_mb": round(rss_before / (1024**2), 2),
             "app_rss_end_mb": round(rss_after / (1024**2), 2),
-            "pool_checked_out_end": pool_obj.checkedout(),
+            "pool_checked_out_end": get_engine().pool.checkedout(),
         },
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Run direct Memory Engine database benchmarks")
     parser.add_argument(
         "--database-url",
         default=os.environ.get(
             "DATABASE_URL",
-            "postgresql+psycopg://nile:nile@127.0.0.1:55432/nile_memory",
+            "postgresql+psycopg://memory_engine:memory_engine@127.0.0.1:5432/memory_engine",
         ),
     )
     parser.add_argument("--operations", type=int, default=100)
     parser.add_argument("--concurrency", type=int, default=20)
-    parser.add_argument("--output", default="results/benchmark_summary.json")
+    parser.add_argument("--hot-user", default="user-hot-0001")
+    parser.add_argument("--extraction-mode", choices=("rules", "adaptive"), default="rules")
+    parser.add_argument("--output", default=None)
     args = parser.parse_args()
-    report = run_benchmark(args.database_url, args.operations, args.concurrency)
-    out = Path(args.output)
+    report = run_benchmark(
+        args.database_url,
+        args.operations,
+        args.concurrency,
+        hot_user=args.hot_user,
+        extraction_mode=args.extraction_mode,
+    )
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    out = Path(args.output or f"results/raw/benchmark_{stamp}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))

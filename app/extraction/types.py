@@ -3,7 +3,7 @@ from typing import Any, Literal
 
 FieldName = Literal["promisor", "recipient", "item", "due_date"]
 ExtractionMethod = Literal["rules", "model", "hybrid"]
-ExtractionMode = Literal["rules", "model", "adaptive"]
+ExtractionMode = Literal["rules", "model", "model_only", "adaptive"]
 CandidateStatus = Literal["pending", "confirmed", "ambiguous", "rejected", "invalidated"]
 FieldValueStatus = Literal["extracted", "unknown", "ambiguous", "invalid"]
 
@@ -42,7 +42,10 @@ class ClauseAssessment:
         "commitment",
         "negated",
         "uncertain",
+        "conditional",
+        "reported_speech",
         "instruction",
+        "correction_only",
         "non_commitment",
         "uncovered",
     ]
@@ -60,12 +63,21 @@ class RuleExtractionResult:
 @dataclass(frozen=True)
 class ModelExtractionResult:
     status: Literal[
-        "skipped", "ok", "unavailable", "timeout", "invalid_response", "oversized", "error"
+        "skipped",
+        "ok",
+        "unavailable",
+        "timeout",
+        "invalid_response",
+        "empty_response",
+        "oversized",
+        "error",
     ]
     candidates: tuple[CandidateProposal, ...] = ()
     raw_error_count: int = 0
+    raw_errors_by_reason: dict[str, int] = field(default_factory=dict)
     error_message: str | None = None
     latency_ms: float = 0.0
+    candidate_clause_texts: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -80,4 +92,8 @@ class ExtractionOutcome:
     unsupported_fields_dropped: int = 0
     rule_latency_ms: float = 0.0
     model_latency_ms: float = 0.0
+    model_invoked: bool = False
+    rejected_model_candidates: int = 0
+    accepted_model_candidates: int = 0
+    raw_errors_by_reason: dict[str, int] = field(default_factory=dict)
     extra_metadata: dict[str, Any] = field(default_factory=dict)

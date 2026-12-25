@@ -1,12 +1,12 @@
-- Worth preserving: composite `(user_id, id)` foreign keys across tables enforce tenant isolation in PostgreSQL alongside repository filters.
-- Worth preserving: acquiring `FOR SHARE` on evidence notes before `FOR UPDATE` on commitments and `user_change_cursors` prevents confirmation-vs-revocation races and deadlocks.
-- Worth revisiting: `GET /brief` returns all matching commitments unpaginated, which caused ORM/Pydantic serialization latency to grow from 2.65 ms (1k notes) to 30.46 ms (10k notes) for the heavy user.
-- Trade-off: serializing change feed positions via a per-user `user_change_cursors` row lock guarantees strict commit-consistent ordering without skipped events, at the cost of write contention for a single high-throughput user.
-- Trade-off: manual factual edits via `PATCH /commitments/{id}` require owned, non-revoked source evidence, rejecting unsupported ad-hoc text edits to protect brief trustworthiness.
-- Revocation choice: revoking a correction note never silently restores superseded field values; the current field becomes `unsupported` (`NULL`), and revoking an origin note excludes the commitment even if fields were later corrected.
-- Date assumption: relative expressions resolve from the note creation date (`reference_date` in `APP_TIMEZONE`); ambiguous slash dates such as `03/04/2027` are kept `ambiguous` instead of guessing locale order.
-- Brief assumption: overdue confirmed commitments and commitments with unknown due dates are included by default (`include_overdue=true`).
-- Auth assumption: `X-User-ID` is treated as a simulated caller identifier, not production authentication.
-- Change feed status: `GET /changes?after=<cursor>` is implemented and tested, including a delayed-transaction blocking test confirming no committed event can be skipped.
-- Not executed locally: live `qwen2.5:3b` Ollama inference (server not running), `k6` load scripts (`k6` not installed), PostgreSQL crash/restart test, and 100k/1M-note benchmark scales.
-- Current extraction rules prioritize precision and valid spans over paraphrased recall; indirect promises route to the optional local model fallback via structured reason codes.
+- Default mode is `rules` because historical 100-sample Ollama evaluation showed `rules` (100% precision, 94.52% F1, 0.0683 ms) outperformed `adaptive` (95.83% precision, 92.62% F1, 615.73 ms); re-evaluate with real Ollama before switching the default.
+- Worth preserving: composite `(user_id, id)` foreign keys enforce tenant isolation inside PostgreSQL alongside repository filters.
+- Worth preserving: `FOR SHARE` on evidence notes before `FOR UPDATE` on commitments and `user_change_cursors` prevents confirmation-vs-revocation races and deadlocks.
+- Snapshot safety: `GET /brief`, `GET /commitments/{id}`, and `GET /notes/{id}/candidates` use `REPEATABLE READ READ ONLY` transactions so multi-query reads cannot observe torn state under concurrent corrections or revocations.
+- Extraction hardening: shared non-commitment guards reject negation, uncertainty, conditional clauses, reported speech, quoted instructions, prompt injections, metadata headers, correction-only updates, cross-clause spans, and unrelated dates before reconciliation.
+- Evidence preservation: rule candidates are never overwritten by conflicting AI output; action verbs preceding a recipient (`send the proposal`) are verified inside the same clause instead of silently dropped.
+- Revocation choice: revoking a correction note never silently restores superseded field values; revoking an origin note excludes the commitment from `GET /brief` even if fields were later corrected.
+- Date assumption: relative expressions resolve against `notes.reference_date` (creation date in `APP_TIMEZONE`); ambiguous slash dates such as `03/04/2027` stay `ambiguous`.
+- Change feed trade-off: per-user `user_change_cursors` row locks held until commit guarantee strict commit-consistent ordering with no skipped events, at the cost of write serialization per individual user.
+- Scalability bottleneck: `GET /brief` returns all matching commitments unpaginated, causing ORM/Pydantic serialization latency to grow for users with thousands of confirmed commitments.
+- Security scope: `X-User-ID` is an assignment-level simulated caller identifier, not production authentication or authorization.
+- Pending manual runs: updated real-Ollama evaluations (held-out and independent datasets), upgraded k6 lifecycle/stress/spike/soak/breakpoint suites, 100k/1M scalability seeding, and disposable PostgreSQL restart tests were not executed automatically.

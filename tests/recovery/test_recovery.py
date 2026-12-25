@@ -112,7 +112,7 @@ def test_lost_response_and_application_restart(clean_app_factory) -> None:
     cfg = Settings(
         database_url=os.environ.get(
             "TEST_DATABASE_URL",
-            "postgresql+psycopg://nile:nile@127.0.0.1:55432/nile_memory",
+            "postgresql+psycopg://memory_engine:memory_engine@127.0.0.1:5432/memory_engine",
         ),
         cursor_secret="test-cursor-secret-value",
     )
@@ -229,3 +229,95 @@ def test_optional_real_ollama_smoke() -> None:
     ollama = OllamaExtractorClient(cfg)
     result = ollama.extract("I promised Priya the roadmap by 28 December.", "2026-12-20")
     assert result.status in {"ok", "unavailable", "timeout", "invalid_response"}
+
+
+def test_rollback_on_correction_and_revocation_failure(client) -> None:
+    from tests.conftest import extract_and_confirm
+
+    bundle = extract_and_confirm(
+        client,
+        "alice",
+        "I promised Priya the roadmap by 24 December.",
+        "rec-corr-init",
+    )
+    comm_id = bundle["confirm"]["commitment"]["id"]
+    orig_note_id = bundle["note"]["id"]
+    corr_text = "Moved to 28 December."
+    corr_note = client.post(
+        "/notes",
+        json={"content": corr_text},
+        headers=user_headers("alice"),
+    ).json()
+    d_start = corr_text.index("28 December")
+
+    with (
+        patch.object(repo, "append_change_event", side_effect=RuntimeError("corr_boom")),
+        pytest.raises(RuntimeError),
+    ):
+        client.post(
+            f"/commitments/{comm_id}/corrections",
+            json={
+                "source_note_id": corr_note["id"],
+                "expected_version": 1,
+                "corrected_fields": [
+                    {
+                        "field_name": "due_date",
+                        "value": "2026-12-28",
+                        "span_start": d_start,
+                        "span_end": d_start + len("28 December"),
+                    }
+                ],
+            },
+            headers=user_headers("alice"),
+        )
+
+    after_corr_fail = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    assert after_corr_fail["version"] == 1
+    assert after_corr_fail["due_date"] == "2026-12-24"
+    assert len(after_corr_fail["revisions"]) == 4
+
+    with (
+        patch.object(repo, "append_change_event", side_effect=RuntimeError("rev_boom")),
+        pytest.raises(RuntimeError),
+    ):
+        client.post(
+            f"/notes/{orig_note_id}/revoke",
+            json={"reason": "abort"},
+            headers=user_headers("alice"),
+        )
+
+    still_note = client.get(f"/notes/{orig_note_id}", headers=user_headers("alice")).json()
+    assert still_note["revoked_at"] is None
+    still_comm = client.get(f"/commitments/{comm_id}", headers=user_headers("alice")).json()
+    assert still_comm["version"] == 1
+    assert still_comm["support_status"] == "supported"
+
+
+def test_empty_model_response_and_connection_pool_recovery(clean_app_factory) -> None:
+    def empty_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"message": {"content": ""}})
+
+    _, client = clean_app_factory(
+        settings_override={"ollama_enabled": True},
+        ollama_transport=httpx.MockTransport(empty_handler),
+    )
+    with client:
+        note = client.post(
+            "/notes",
+            json={"content": "I gave Priya my word that the spec lands on 28 December."},
+            headers=user_headers("alice"),
+        ).json()
+        ext = client.post(
+            f"/notes/{note['id']}/extract",
+            json={"mode": "adaptive"},
+            headers=user_headers("alice"),
+        ).json()
+        assert ext["model_status"] == "empty_response"
+        assert ext["raw_errors_by_reason"].get("empty_message_content") == 1
+
+        from app.database import get_engine
+
+        get_engine().dispose()
+        health = client.get("/health")
+        assert health.status_code == 200
+        assert health.json() == {"status": "ok", "database": "ok"}

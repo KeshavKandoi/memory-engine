@@ -3,7 +3,7 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -226,7 +226,8 @@ class MemoryService:
             return _serialize_note(note)
 
     def list_note_candidates(self, *, user_id: str, note_id: UUID) -> list[CandidateResponse]:
-        with self._session_factory() as session:
+        with self._session_factory() as session, session.begin():
+            session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
             note = repo.get_note_by_id(session, user_id, note_id)
             if note is None:
                 raise NotFoundError(code="note_not_found", message="Note not found")
@@ -305,6 +306,10 @@ class MemoryService:
             unsupported_fields_dropped=outcome.unsupported_fields_dropped,
             rule_latency_ms=round(outcome.rule_latency_ms, 3),
             model_latency_ms=round(outcome.model_latency_ms, 3),
+            model_invoked=outcome.model_invoked,
+            rejected_model_candidates=outcome.rejected_model_candidates,
+            accepted_model_candidates=outcome.accepted_model_candidates,
+            raw_errors_by_reason=dict(outcome.raw_errors_by_reason),
             candidates=serialized,
         )
 
@@ -486,6 +491,26 @@ class MemoryService:
                     if cf.value_status != "extracted":
                         validated_values[fname] = (None, None, None, None, None, "unknown")
                         continue
+                    if cf.source_note_id != candidate.source_note_id:
+                        raise ConflictError(
+                            code="invalid_candidate_evidence",
+                            message=f"Evidence note mismatch for field '{fname}'",
+                        )
+                    if (
+                        cf.span_start is None
+                        or cf.span_end is None
+                        or cf.span_start < candidate.span_start
+                        or cf.span_end > candidate.span_end
+                    ):
+                        raise ConflictError(
+                            code="invalid_candidate_evidence",
+                            message=f"Evidence span outside candidate clause for field '{fname}'",
+                        )
+                    clause_prefix = (
+                        note.content[candidate.span_start : cf.span_start]
+                        if fname == "item"
+                        else None
+                    )
                     check = validate_field_evidence(
                         field_name=fname,
                         content=note.content,
@@ -493,6 +518,7 @@ class MemoryService:
                         span_start=cf.span_start,
                         span_end=cf.span_end,
                         proposed_value=cf.normalized_value,
+                        clause_prefix_text=clause_prefix,
                     )
                     if not check.valid:
                         raise ConflictError(
@@ -655,7 +681,8 @@ class MemoryService:
         commitment_id: UUID,
         include_revisions: bool = True,
     ) -> CommitmentResponse:
-        with self._session_factory() as session:
+        with self._session_factory() as session, session.begin():
+            session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
             commitment = repo.get_commitment_by_id(session, user_id, commitment_id)
             if commitment is None:
                 raise NotFoundError(code="commitment_not_found", message="Commitment not found")
@@ -1222,7 +1249,8 @@ class MemoryService:
         use_overdue = (
             self._settings.include_overdue_in_brief if include_overdue is None else include_overdue
         )
-        with self._session_factory() as session:
+        with self._session_factory() as session, session.begin():
+            session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
             commitments = repo.list_brief_commitments(
                 session,
                 user_id=user_id,
@@ -1237,7 +1265,15 @@ class MemoryService:
             for commitment in commitments:
                 fields = fields_map.get(commitment.id, {})
                 item_field = fields.get("item")
-                if item_field is None or item_field.value_status != "supported":
+                if (
+                    item_field is None
+                    or item_field.value_status != "supported"
+                    or item_field.source_note_id is None
+                    or item_field.span_start is None
+                    or item_field.span_end is None
+                    or item_field.span_start < 0
+                    or item_field.span_end <= item_field.span_start
+                ):
                     continue
 
                 def _claim(

@@ -133,3 +133,86 @@ def test_invalid_span_evidence_rejected_on_correction(client: TestClient) -> Non
         headers=user_headers("alice"),
     )
     assert mismatch.status_code == 422
+
+
+def test_negative_span_and_version_header_mismatch_and_tampered_cursor(client: TestClient) -> None:
+    bundle = extract_and_confirm(
+        client,
+        "alice",
+        "I promised Priya the roadmap by 24 December.",
+        "sec-adv-1",
+    )
+    comm_id = bundle["confirm"]["commitment"]["id"]
+    corr_note = client.post(
+        "/notes",
+        json={"content": "Moved to 28 December."},
+        headers=user_headers("alice"),
+    ).json()
+
+    neg_span = client.post(
+        f"/commitments/{comm_id}/corrections",
+        json={
+            "source_note_id": corr_note["id"],
+            "expected_version": 1,
+            "corrected_fields": [
+                {"field_name": "due_date", "value": "2026-12-28", "span_start": -1, "span_end": 5}
+            ],
+        },
+        headers=user_headers("alice"),
+    )
+    assert neg_span.status_code == 422
+
+    inverted_span = client.post(
+        f"/commitments/{comm_id}/corrections",
+        json={
+            "source_note_id": corr_note["id"],
+            "expected_version": 1,
+            "corrected_fields": [
+                {"field_name": "due_date", "value": "2026-12-28", "span_start": 10, "span_end": 5}
+            ],
+        },
+        headers=user_headers("alice"),
+    )
+    assert inverted_span.status_code == 422
+
+    mismatch_ver = client.post(
+        f"/commitments/{comm_id}/corrections",
+        json={
+            "source_note_id": corr_note["id"],
+            "expected_version": 1,
+            "corrected_fields": [
+                {"field_name": "due_date", "value": "2026-12-28", "span_start": 9, "span_end": 20}
+            ],
+        },
+        headers=user_headers("alice", **{"If-Match": '"2"'}),
+    )
+    assert mismatch_ver.status_code == 422
+
+    assert (
+        client.get(
+            "/changes?after=eyJwIjoxLCJzIjoiYmFkIn0", headers=user_headers("alice")
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/candidates/{bundle['candidate']['id']}/confirm",
+            json={},
+            headers=user_headers("alice", **{"Idempotency-Key": "x" * 300}),
+        ).status_code
+        == 400
+    )
+
+
+def test_multilingual_unicode_and_bad_json(client: TestClient) -> None:
+    content = "日本語メモ 🚀\nI promised Priya the naïve résumé by 28 December."
+    created = client.post("/notes", json={"content": content}, headers=user_headers("alice"))
+    assert created.status_code == 201
+    assert created.json()["content"] == content
+
+    bad_json = client.post(
+        "/notes",
+        content=b"{not valid json",
+        headers={**user_headers("alice"), "Content-Type": "application/json"},
+    )
+    assert bad_json.status_code == 422

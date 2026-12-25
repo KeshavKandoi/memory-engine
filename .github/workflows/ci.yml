@@ -13,20 +13,21 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: nile
-          POSTGRES_PASSWORD: nile
-          POSTGRES_DB: nile_memory
+          POSTGRES_USER: memory_engine
+          POSTGRES_PASSWORD: memory_engine
+          POSTGRES_DB: memory_engine
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U nile -d nile_memory"
+          --health-cmd="pg_isready -U memory_engine -d memory_engine"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
 
     env:
-      DATABASE_URL: postgresql+psycopg://nile:nile@localhost:5432/nile_memory
-      TEST_DATABASE_URL: postgresql+psycopg://nile:nile@localhost:5432/nile_memory
+      DATABASE_URL: postgresql+psycopg://memory_engine:memory_engine@localhost:5432/memory_engine
+      TEST_DATABASE_URL: postgresql+psycopg://memory_engine:memory_engine@localhost:5432/memory_engine
+      REQUIRE_POSTGRES: "1"
       OLLAMA_ENABLED: "false"
 
     steps:
@@ -49,5 +50,29 @@ jobs:
       - name: Apply migrations
         run: alembic upgrade head
 
-      - name: Run mandatory test suite
-        run: pytest -m "not ollama"
+      - name: Run unit tests
+        run: pytest tests/unit
+
+      - name: Run property-based tests
+        run: pytest tests/property_based
+
+      - name: Run integration tests
+        run: pytest tests/integration
+
+      - name: Run invariant tests
+        run: pytest tests/invariants
+
+      - name: Run security tests
+        run: pytest tests/security
+
+      - name: Run concurrency tests
+        run: pytest tests/concurrency
+
+      - name: Run recovery tests
+        run: pytest tests/recovery -m "not ollama and not destructive"
+
+      - name: Verify evaluation CLI help
+        run: python -m evaluation.evaluator --help
+
+      - name: Build Docker image
+        run: docker build -t memory-engine:ci .

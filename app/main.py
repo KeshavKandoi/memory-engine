@@ -29,14 +29,15 @@ def create_app(
     )
 
     application = FastAPI(
-        title="nile-memory-engine",
+        title="Memory Engine",
         version="0.1.0",
         description=(
             "Reliable commitment memory engine with immutable note storage, "
-            "adaptive rules-first extraction, deterministic evidence validation, "
+            "rules-first adaptive extraction, deterministic evidence validation, "
             "explicit user confirmation, optimistic concurrency control, "
             "field-level revisions, evidence revocation, and a commit-consistent change feed. "
-            "All business endpoints require the X-User-ID header."
+            "All business endpoints require the X-User-ID header as a simulated caller identity "
+            "(not production authentication)."
         ),
         docs_url="/docs",
         redoc_url="/redoc",

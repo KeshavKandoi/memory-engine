@@ -2,15 +2,15 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: nile
-      POSTGRES_PASSWORD: nile
-      POSTGRES_DB: nile_memory
+      POSTGRES_USER: ${POSTGRES_USER:-memory_engine}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-memory_engine}
+      POSTGRES_DB: ${POSTGRES_DB:-memory_engine}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - nile_pgdata:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U nile -d nile_memory"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-memory_engine} -d $${POSTGRES_DB:-memory_engine}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -27,19 +27,26 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+psycopg://nile:nile@postgres:5432/nile_memory
-      DATABASE_POOL_SIZE: "20"
-      DATABASE_MAX_OVERFLOW: "20"
-      APP_TIMEZONE: UTC
-      EXTRACTION_MODE: adaptive
-      OLLAMA_ENABLED: "false"
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
-      OLLAMA_MODEL: qwen2.5:3b
-      CURSOR_SECRET: local-compose-cursor-secret
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-memory_engine}:${POSTGRES_PASSWORD:-memory_engine}@postgres:5432/${POSTGRES_DB:-memory_engine}}
+      DATABASE_POOL_SIZE: "${DATABASE_POOL_SIZE:-20}"
+      DATABASE_MAX_OVERFLOW: "${DATABASE_MAX_OVERFLOW:-20}"
+      APP_TIMEZONE: "${APP_TIMEZONE:-UTC}"
+      EXTRACTION_MODE: "${EXTRACTION_MODE:-rules}"
+      OLLAMA_ENABLED: "${OLLAMA_ENABLED:-false}"
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-http://host.docker.internal:11434}"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen2.5:3b}"
+      CURSOR_SECRET: "${CURSOR_SECRET:-local-compose-cursor-secret}"
     ports:
-      - "8000:8000"
+      - "${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     command: >
       sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
 
 volumes:
-  nile_pgdata:
+  postgres_data:
+    name: ${POSTGRES_VOLUME_NAME:-memory_engine_pgdata}

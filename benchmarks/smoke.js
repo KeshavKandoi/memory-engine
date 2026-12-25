@@ -1,38 +1,109 @@
 import http from "k6/http";
 import { check } from "k6";
+import {
+  BASE_URL,
+  EXTRACTION_MODE,
+  RUN_ID,
+  buildSummary,
+  consistencyViolations,
+  parseJsonSafe,
+  recordResult,
+  runUserId,
+  userHeaders,
+  verifyTargetServer,
+} from "./common.js";
 
-const BASE_URL = __ENV.BASE_URL || "http://127.0.0.1:8000";
+const VUS = Number(__ENV.VUS || 1);
+const DURATION = __ENV.DURATION || "15s";
 
 export const options = {
-  vus: 1,
-  duration: "15s",
+  vus: VUS,
+  duration: DURATION,
   thresholds: {
-    http_req_failed: ["rate==0"],
+    me_unexpected_error_rate: ["rate==0"],
+    me_business_failure_rate: ["rate==0"],
+    me_consistency_violations: ["count==0"],
+    checks: ["rate==1"],
+    "http_req_duration{endpoint:health}": ["p(95)<50", "p(99)<150"],
+    "http_req_duration{endpoint:create_note}": ["p(95)<150", "p(99)<400"],
+    "http_req_duration{endpoint:brief}": ["p(95)<150", "p(99)<400"],
   },
 };
 
-export default function () {
-  const user = `smoke-${__VU}`;
-  const headers = { "Content-Type": "application/json", "X-User-ID": user };
+export function setup() {
+  return verifyTargetServer();
+}
 
-  const health = http.get(`${BASE_URL}/health`);
-  check(health, { "health 200": (r) => r.status === 200 });
+export default function () {
+  const user = runUserId("smoke");
+  const headers = userHeaders(user);
+
+  const health = http.get(`${BASE_URL}/health`, { tags: { endpoint: "health" } });
+  const hBody = parseJsonSafe(health);
+  const hOk = check(health, {
+    "health 200": (r) => r.status === 200,
+    "health body ok": () => hBody && hBody.status === "ok" && hBody.database === "ok",
+  });
+  recordResult(hOk, health.status, false, health.timings.duration, { endpoint: "health" });
 
   const noteRes = http.post(
     `${BASE_URL}/notes`,
     JSON.stringify({ content: "I promised Priya the roadmap by today." }),
-    { headers },
+    { headers, tags: { endpoint: "create_note" } },
   );
-  check(noteRes, { "note 201": (r) => r.status === 201 });
-  const noteId = noteRes.json("id");
+  const note = parseJsonSafe(noteRes);
+  const noteOk = check(noteRes, {
+    "note 201": (r) => r.status === 201,
+    "note has id": () => note && typeof note.id === "string",
+  });
+  recordResult(noteOk, noteRes.status, false, noteRes.timings.duration, { endpoint: "create_note" });
+  if (!noteOk) {
+    return;
+  }
 
   const extRes = http.post(
-    `${BASE_URL}/notes/${noteId}/extract`,
-    JSON.stringify({ mode: "rules" }),
-    { headers },
+    `${BASE_URL}/notes/${note.id}/extract`,
+    JSON.stringify({ mode: EXTRACTION_MODE }),
+    { headers, tags: { endpoint: "extract" } },
   );
-  check(extRes, { "extract 200": (r) => r.status === 200 });
+  const ext = parseJsonSafe(extRes);
+  const extOk = check(extRes, {
+    "extract 200": (r) => r.status === 200,
+    "extract returns candidate": () => ext && Array.isArray(ext.candidates) && ext.candidates.length === 1,
+  });
+  recordResult(extOk, extRes.status, false, extRes.timings.duration, { endpoint: "extract" });
+  if (!extOk) {
+    return;
+  }
 
-  const briefRes = http.get(`${BASE_URL}/brief`, { headers });
-  check(briefRes, { "brief 200": (r) => r.status === 200 });
+  const candId = ext.candidates[0].id;
+  const confRes = http.post(
+    `${BASE_URL}/candidates/${candId}/confirm`,
+    JSON.stringify({}),
+    {
+      headers: userHeaders(user, { "Idempotency-Key": `${RUN_ID}-smoke-${__VU}-${__ITER}` }),
+      tags: { endpoint: "confirm" },
+    },
+  );
+  const conf = parseJsonSafe(confRes);
+  const confOk = check(confRes, {
+    "confirm 201": (r) => r.status === 201,
+    "confirm creates commitment and task": () => conf && conf.commitment && conf.task,
+  });
+  recordResult(confOk, confRes.status, false, confRes.timings.duration, { endpoint: "confirm" });
+
+  const briefRes = http.get(`${BASE_URL}/brief`, { headers, tags: { endpoint: "brief" } });
+  const brief = parseJsonSafe(briefRes);
+  const briefOk = check(briefRes, {
+    "brief 200": (r) => r.status === 200,
+    "brief items valid": () => brief && Array.isArray(brief.items),
+  });
+  if (briefOk && brief.items.some((i) => !i.item || !i.item.source_note_id)) {
+    consistencyViolations.add(1);
+  }
+  recordResult(briefOk, briefRes.status, false, briefRes.timings.duration, { endpoint: "brief" });
+}
+
+export function handleSummary(data) {
+  return buildSummary("smoke", data, { vus: VUS, duration: DURATION });
 }

@@ -3,7 +3,7 @@ requires = ["setuptools>=75.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "nile-memory-engine"
+name = "memory-engine"
 version = "0.1.0"
 description = "Reliable commitment memory engine with adaptive rules-first extraction, evidence validation, and transactional PostgreSQL consistency"
 requires-python = ">=3.12"
@@ -38,6 +38,7 @@ markers = [
     "ollama: tests requiring a running local Ollama instance",
     "postgres: tests requiring a live PostgreSQL instance",
     "slow: long-running concurrency or recovery tests",
+    "destructive: fault-injection tests requiring a disposable database or container",
 ]
 
 [tool.ruff]
