@@ -8,16 +8,18 @@ All datasets are **synthetic JSONL corpora**: `evaluation/dataset.jsonl` (`1,000
 
 ### Frozen Conditional-Audit Set (`300` examples, seed `20261225`)
 
-Evaluated after generalizing clause-level conditional guards. Sources: [eval_conditional_audit_rules.json](../results/raw/eval_conditional_audit_rules.json), [eval_conditional_audit_adaptive.json](../results/raw/eval_conditional_audit_adaptive.json).
+Before-and-after comparison on the unchanged frozen dataset following the gerund validator, double-verb suffix, and quoted-promise sentence-splitting fixes. Sources: [eval_conditional_audit_rules.json](../results/raw/eval_conditional_audit_rules.json), [eval_conditional_audit_adaptive.json](../results/raw/eval_conditional_audit_adaptive.json), [eval_conditional_audit_rules_post_audit.json](../results/raw/eval_conditional_audit_rules_post_audit.json), [eval_conditional_audit_adaptive_post_audit.json](../results/raw/eval_conditional_audit_adaptive_post_audit.json).
 
-| Mode | TP | FP | FN | Precision | Recall | F1 | Exact Field | Field Span | Cand. Span | Sem. Evidence | AI Calls | Skipped OK | Avg (ms) | P50 (ms) | P95 (ms) | P99 (ms) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `rules` | 121 | 0 | 29 | 100.00% | 80.67% | 89.30% | 100.00% | 100.00% | 75.21% | 100.00% | 0 | 280 | 0.17 | 0.08 | 0.42 | 0.51 |
-| `adaptive` (`qwen2.5:3b`) | 141 | 0 | 9 | 100.00% | 94.00% | 96.91% | 97.87% | 100.00% | 78.72% | 100.00% | 20 | 280 | 150.92 | 0.16 | 1990.45 | 2199.62 |
+| Run | Mode | TP | FP | FN | Precision | Recall | F1 | Exact Field | Field Span | Cand. Span | Sem. Evidence | AI Calls | Skipped OK | Avg (ms) | P50 (ms) | P95 (ms) | P99 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pre-audit | `rules` | 121 | 0 | 29 | 100.00% | 80.67% | 89.30% | 100.00% | 100.00% | 75.21% | 100.00% | 0 | 280 | 0.17 | 0.08 | 0.42 | 0.51 |
+| Post-audit | `rules` | 130 | 0 | 20 | 100.00% | 86.67% | 92.86% | 100.00% | 100.00% | 70.00% | 100.00% | 0 | 280 | 0.17 | 0.08 | 0.38 | 0.49 |
+| Pre-audit | `adaptive` (`qwen2.5:3b`) | 141 | 0 | 9 | 100.00% | 94.00% | 96.91% | 97.87% | 100.00% | 78.72% | 100.00% | 20 | 280 | 150.92 | 0.16 | 1990.45 | 2199.62 |
+| Post-audit | `adaptive` (`qwen2.5:3b`) | 150 | 0 | 0 | 100.00% | 100.00% | 100.00% | 98.00% | 100.00% | 74.00% | 100.00% | 20 | 280 | 138.02 | 0.23 | 2011.46 | 2126.18 |
 
-- In `adaptive`, `ai_calls_avoided=280`, `routing_errors=0`, `raw_model_errors=0`, `accepted_incorrect_model_candidates=3`, `surviving_model_errors=0`.
-- All 9 adaptive FNs are `Action log: I committed to delivering <Name> <item>`, rejected by `_ACTION_VERB_ONLY_RE` in [app/extraction/evidence.py](../app/extraction/evidence.py).
-- On `rules`, `ai_calls_avoided` is `null`, `correctly_skipped_examples=280`, and `requires_model_missed_count=20`.
+- Post-audit `adaptive`: `ai_calls_avoided=280`, `routing_errors=0`, `raw_model_errors=0`, `accepted_incorrect_model_candidates=3`, `surviving_model_errors=0`.
+- Post-audit `rules` across all four unchanged frozen datasets (1,500 examples, 675 negatives) achieved `0` false positives (`100.00%` precision): `conditional_audit` `130/0/20` (`92.86%` F1), `validation` `120/0/25` (`90.57%` F1), `independent` `150/0/20` (`93.75%` F1), and `held_out` 600 `366/0/48` (`93.85%` F1).
+- `exact_candidate_span_accuracy` reflects the `Action log:` clause-prefix convention on the 9 recovered gerund examples; `field_span_accuracy` and `semantic_evidence_accuracy` remained `100.00%`.
 
 ### Earlier Exposed Datasets
 
@@ -64,7 +66,7 @@ Weights: brief `40%`, note create `20%`, extract `15%`, confirm `10%`, correctio
 | 100 VUs (opt) | 16,314 | 3,331 | 12,326 | 6,210 | 3,557 | 4,068 | 2,004 |
 | Hot user 20 VUs | 6,107 | 1,188 | 4,704 | 2,351 | 1,411 | 1,549 | 770 |
 
-In `hot_user_20vu_60s.json`, all 37 conflicts were expected (`36` `version_conflict`, `1` `note_revoked`). Per [benchmarks/mixed_workload.js](../benchmarks/mixed_workload.js), the `hot_user` profile disables the client-side revoked-claim check on `GET /brief` (`checkRevoked = WORKLOAD_PROFILE !== "hot_user"`) under shared-identity contention.
+In the historical `hot_user_20vu_60s.json` artifact, all 37 conflicts were expected (`36` `version_conflict`, `1` `note_revoked`); that pre-audit script version disabled `checkRevoked` under `hot_user`. [benchmarks/mixed_workload.js](../benchmarks/mixed_workload.js) now enables `checkRevoked = true` unconditionally and tracks `revokedCommitmentIds` strictly for origin-revoked commitments. In a post-audit 30s single-worker verification run on the fresh-clone Docker stack, `hot_user` passed `9,789/9,789` checks (`5,844` reqs, `193.84 req/s`, `38` expected conflicts, `0` unexpected errors, `0` violations; single-worker `create_note` P95 crossed `300 ms`), and `mixed` (`20` VUs, 30s) passed all `11,491` checks and thresholds (`6,953` reqs, `227.35 req/s`, `0` errors, `0` violations).
 
 ## Optimization Before/After Comparison
 
