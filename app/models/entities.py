@@ -353,7 +353,6 @@ class ChangeEvent(Base):
             "entity_type IN ('note', 'commitment', 'task')",
             name="ck_change_events_entity_type",
         ),
-        Index("ix_change_events_user_position", "user_id", "position"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

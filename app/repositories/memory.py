@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, union
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -26,18 +26,17 @@ def utc_now() -> datetime:
 def allocate_change_position(session: Session, user_id: str, now: datetime) -> int:
     stmt = (
         pg_insert(UserChangeCursor)
-        .values(user_id=user_id, last_position=0, updated_at=now)
-        .on_conflict_do_nothing(index_elements=[UserChangeCursor.user_id])
+        .values(user_id=user_id, last_position=1, updated_at=now)
+        .on_conflict_do_update(
+            index_elements=[UserChangeCursor.user_id],
+            set_={
+                "last_position": UserChangeCursor.last_position + 1,
+                "updated_at": now,
+            },
+        )
+        .returning(UserChangeCursor.last_position)
     )
-    session.execute(stmt)
-    cursor_row = session.execute(
-        select(UserChangeCursor).where(UserChangeCursor.user_id == user_id).with_for_update()
-    ).scalar_one()
-    next_position = int(cursor_row.last_position) + 1
-    cursor_row.last_position = next_position
-    cursor_row.updated_at = now
-    session.flush()
-    return next_position
+    return int(session.execute(stmt).scalar_one())
 
 
 def append_change_event(
@@ -250,19 +249,21 @@ def get_affected_commitments_for_note(
     user_id: str,
     note_id: UUID,
 ) -> list[Commitment]:
-    field_commitment_ids = select(CommitmentField.commitment_id).where(
+    origin_ids = select(Commitment.id.label("commitment_id")).where(
+        Commitment.user_id == user_id,
+        Commitment.origin_note_id == note_id,
+    )
+    field_ids = select(CommitmentField.commitment_id.label("commitment_id")).where(
         CommitmentField.user_id == user_id,
         CommitmentField.source_note_id == note_id,
         CommitmentField.is_current.is_(True),
     )
+    affected_ids = union(origin_ids, field_ids).subquery()
     stmt = (
         select(Commitment)
         .where(
             Commitment.user_id == user_id,
-            or_(
-                Commitment.origin_note_id == note_id,
-                Commitment.id.in_(field_commitment_ids),
-            ),
+            Commitment.id.in_(select(affected_ids.c.commitment_id)),
         )
         .order_by(Commitment.id.asc())
         .with_for_update()
@@ -343,3 +344,25 @@ def get_max_field_revision(
         )
     ).scalar_one()
     return int(value)
+
+
+def get_max_field_revisions_batch(
+    session: Session,
+    user_id: str,
+    commitment_ids: list[UUID],
+) -> dict[tuple[UUID, str], int]:
+    if not commitment_ids:
+        return {}
+    rows = session.execute(
+        select(
+            CommitmentField.commitment_id,
+            CommitmentField.field_name,
+            func.max(CommitmentField.revision_number),
+        )
+        .where(
+            CommitmentField.user_id == user_id,
+            CommitmentField.commitment_id.in_(commitment_ids),
+        )
+        .group_by(CommitmentField.commitment_id, CommitmentField.field_name)
+    ).all()
+    return {(row[0], row[1]): int(row[2]) for row in rows}

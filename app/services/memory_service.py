@@ -251,49 +251,87 @@ class MemoryService:
         mode: ExtractionMode | None = None,
     ) -> ExtractNoteResponse:
         chosen_mode: ExtractionMode = mode or self._settings.extraction_mode
-        with self._session_factory() as session:
-            note = repo.get_note_by_id(session, user_id, note_id)
-            if note is None:
-                raise NotFoundError(code="note_not_found", message="Note not found")
-            if note.revoked_at is not None:
-                raise ConflictError(
-                    code="note_revoked",
-                    message="Cannot extract commitments from a revoked note",
+        if chosen_mode == "rules":
+            now = repo.utc_now()
+            with self._session_factory() as session, session.begin():
+                locked_note = repo.get_note_by_id(session, user_id, note_id, lock_mode="share")
+                if locked_note is None:
+                    raise NotFoundError(code="note_not_found", message="Note not found")
+                if locked_note.revoked_at is not None:
+                    raise ConflictError(
+                        code="note_revoked",
+                        message="Cannot extract commitments from a revoked note",
+                    )
+                outcome = self._router.extract(
+                    content=locked_note.content,
+                    reference_date=locked_note.reference_date,
+                    mode=chosen_mode,
                 )
-            note_content = note.content
-            ref_date = note.reference_date
-
-        outcome = self._router.extract(
-            content=note_content,
-            reference_date=ref_date,
-            mode=chosen_mode,
-        )
-
-        now = repo.utc_now()
-        with self._session_factory() as session, session.begin():
-            locked_note = repo.get_note_by_id(session, user_id, note_id, lock_mode="share")
-            if locked_note is None:
-                raise NotFoundError(code="note_not_found", message="Note not found")
-            if locked_note.revoked_at is not None:
-                raise ConflictError(
-                    code="note_revoked",
-                    message="Note was revoked while extraction was running",
+                for proposal in outcome.candidates:
+                    self._persist_candidate_proposal(
+                        session=session,
+                        user_id=user_id,
+                        note_id=note_id,
+                        proposal=proposal,
+                        routing_reasons=outcome.routing_reasons,
+                        now=now,
+                    )
+                session.flush()
+                persisted = repo.list_candidates_for_note(session, user_id, note_id)
+                fields_map = (
+                    repo.get_candidate_fields(session, user_id, [c.id for c in persisted])
+                    if persisted
+                    else {}
                 )
+                serialized = [_serialize_candidate(c, fields_map.get(c.id, [])) for c in persisted]
+        else:
+            with self._session_factory() as session:
+                note = repo.get_note_by_id(session, user_id, note_id)
+                if note is None:
+                    raise NotFoundError(code="note_not_found", message="Note not found")
+                if note.revoked_at is not None:
+                    raise ConflictError(
+                        code="note_revoked",
+                        message="Cannot extract commitments from a revoked note",
+                    )
+                note_content = note.content
+                ref_date = note.reference_date
 
-            for proposal in outcome.candidates:
-                self._persist_candidate_proposal(
-                    session=session,
-                    user_id=user_id,
-                    note_id=note_id,
-                    proposal=proposal,
-                    routing_reasons=outcome.routing_reasons,
-                    now=now,
+            outcome = self._router.extract(
+                content=note_content,
+                reference_date=ref_date,
+                mode=chosen_mode,
+            )
+
+            now = repo.utc_now()
+            with self._session_factory() as session, session.begin():
+                locked_note = repo.get_note_by_id(session, user_id, note_id, lock_mode="share")
+                if locked_note is None:
+                    raise NotFoundError(code="note_not_found", message="Note not found")
+                if locked_note.revoked_at is not None:
+                    raise ConflictError(
+                        code="note_revoked",
+                        message="Note was revoked while extraction was running",
+                    )
+
+                for proposal in outcome.candidates:
+                    self._persist_candidate_proposal(
+                        session=session,
+                        user_id=user_id,
+                        note_id=note_id,
+                        proposal=proposal,
+                        routing_reasons=outcome.routing_reasons,
+                        now=now,
+                    )
+
+                session.flush()
+                persisted = repo.list_candidates_for_note(session, user_id, note_id)
+                fields_map = (
+                    repo.get_candidate_fields(session, user_id, [c.id for c in persisted])
+                    if persisted
+                    else {}
                 )
-
-            session.flush()
-            persisted = repo.list_candidates_for_note(session, user_id, note_id)
-            fields_map = repo.get_candidate_fields(session, user_id, [c.id for c in persisted])
-            serialized = [_serialize_candidate(c, fields_map.get(c.id, [])) for c in persisted]
+                serialized = [_serialize_candidate(c, fields_map.get(c.id, [])) for c in persisted]
 
         return ExtractNoteResponse(
             note_id=note_id,
@@ -403,7 +441,6 @@ class MemoryService:
                 replayed.idempotency_replayed = True
                 return existing_idem.response_status, replayed
 
-        with self._session_factory() as session:
             lookup = repo.get_candidate_by_id(session, user_id, candidate_id)
             if lookup is None:
                 raise NotFoundError(code="candidate_not_found", message="Candidate not found")
@@ -860,7 +897,6 @@ class MemoryService:
             )
             if cas_result.rowcount != 1:
                 raise PreconditionFailedError(details={"expected_version": expected_version})
-            session.refresh(commitment)
 
             current_fields = repo.get_current_commitment_fields(
                 session, user_id, [commitment.id]
@@ -1023,7 +1059,6 @@ class MemoryService:
             )
             if cas_result.rowcount != 1:
                 raise PreconditionFailedError(details={"expected_version": expected_version})
-            session.refresh(commitment)
 
             current_fields = repo.get_current_commitment_fields(
                 session, user_id, [commitment.id]
@@ -1124,9 +1159,12 @@ class MemoryService:
                 user_id,
                 affected_comm_ids,
             )
-            tasks_map = repo.get_tasks_for_commitments(session, user_id, affected_comm_ids)
+            max_revs = repo.get_max_field_revisions_batch(session, user_id, affected_comm_ids)
+            tasks_map: dict[UUID, Task] | None = None
             affected_ids: list[UUID] = []
             commitment_event_payloads: list[tuple[UUID, int, dict[str, Any]]] = []
+            pending_revocations: list[tuple[Commitment, str, CommitmentField, CommitmentField]] = []
+            revoked_fields_by_comm: dict[UUID, list[str]] = {}
 
             for commitment in affected_commitments:
                 fields_for_comm = current_fields_map.get(commitment.id, {})
@@ -1134,15 +1172,15 @@ class MemoryService:
                 for fname, frow in list(fields_for_comm.items()):
                     if frow.source_note_id != note.id:
                         continue
-                    max_rev = repo.get_max_field_revision(session, user_id, commitment.id, fname)
+                    next_rev = max_revs.get((commitment.id, fname), 0) + 1
+                    max_revs[(commitment.id, fname)] = next_rev
                     frow.is_current = False
-                    session.flush()
                     rev_row = CommitmentField(
                         id=uuid.uuid4(),
                         user_id=user_id,
                         commitment_id=commitment.id,
                         field_name=fname,
-                        revision_number=max_rev + 1,
+                        revision_number=next_rev,
                         raw_value=None,
                         normalized_value=None,
                         source_note_id=None,
@@ -1154,12 +1192,21 @@ class MemoryService:
                         superseded_by_id=None,
                         created_at=now,
                     )
-                    session.add(rev_row)
-                    session.flush()
-                    frow.superseded_by_id = rev_row.id
                     fields_for_comm[fname] = rev_row
                     revoked_fields.append(fname)
+                    pending_revocations.append((commitment, fname, frow, rev_row))
+                revoked_fields_by_comm[commitment.id] = revoked_fields
 
+            if pending_revocations:
+                session.flush()
+                for _commitment, _fname, _old_row, rev_row in pending_revocations:
+                    session.add(rev_row)
+                session.flush()
+                need_tasks = any(fname == "due_date" for _, fname, _, _ in pending_revocations)
+                if need_tasks:
+                    tasks_map = repo.get_tasks_for_commitments(session, user_id, affected_comm_ids)
+                for commitment, fname, old_row, rev_row in pending_revocations:
+                    old_row.superseded_by_id = rev_row.id
                     if fname == "promisor":
                         commitment.promisor_value = None
                     elif fname == "recipient":
@@ -1169,11 +1216,13 @@ class MemoryService:
                     elif fname == "due_date":
                         commitment.due_date_value = None
                         commitment.due_date_status = "unsupported"
-                        task = tasks_map.get(commitment.id)
+                        task = tasks_map.get(commitment.id) if tasks_map is not None else None
                         if task is not None:
                             task.due_date = None
                             task.updated_at = now
 
+            for commitment in affected_commitments:
+                fields_for_comm = current_fields_map.get(commitment.id, {})
                 origin_revoked = commitment.origin_note_id == note.id
                 if origin_revoked:
                     commitment.support_status = "revoked_origin"
@@ -1196,7 +1245,7 @@ class MemoryService:
                             "revoked_note_id": str(note.id),
                             "origin_revoked": origin_revoked,
                             "support_status": commitment.support_status,
-                            "revoked_fields": revoked_fields,
+                            "revoked_fields": revoked_fields_by_comm[commitment.id],
                             "version": commitment.version,
                         },
                     )
