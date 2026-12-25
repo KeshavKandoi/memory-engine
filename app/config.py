@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     ollama_timeout_seconds: float = Field(default=15.0, gt=0.1, le=120.0)
     ollama_max_concurrency: int = Field(default=2, ge=1, le=16)
     ollama_max_response_bytes: int = Field(default=65536, ge=1024, le=1048576)
+    ollama_num_predict: int = Field(default=512, ge=64, le=4096)
 
     max_note_length: int = Field(default=20000, ge=100, le=200000)
     max_user_id_length: int = Field(default=128, ge=1, le=128)

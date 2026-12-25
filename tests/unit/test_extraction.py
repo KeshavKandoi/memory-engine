@@ -599,3 +599,249 @@ def test_yearless_date_rollover_and_year_boundaries() -> None:
     assert parse_due_date("1 January", date(2026, 12, 31)).value == date(2027, 1, 1)
     assert parse_due_date("31 December", date(2026, 12, 31)).value == date(2026, 12, 31)
     assert parse_due_date("30 December", date(2026, 12, 31)).value == date(2027, 12, 30)
+
+
+def test_empty_json_object_without_candidates_key_is_rejected() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"message": {"content": "{}"}})
+
+    client = OllamaExtractorClient(
+        Settings(ollama_enabled=True),
+        transport=httpx.MockTransport(handler),
+    )
+    res = client.extract("Maybe I could send Ram the report.", "2026-12-21")
+    assert res.status == "invalid_response"
+    assert res.raw_error_count == 1
+    assert res.raw_errors_by_reason == {"invalid_candidate_schema": 1}
+
+
+def test_quote_payload_resolves_exact_spans_and_rejects_hallucinations() -> None:
+    import json
+
+    note = "I gave Omar my word that the draft lands in their inbox on 28 December."
+
+    def valid_handler(_request: httpx.Request) -> httpx.Response:
+        inner = {
+            "candidates": [
+                {
+                    "clause_text": note,
+                    "promisor": "I",
+                    "recipient": "Omar",
+                    "item": "the draft",
+                    "due_date_text": "28 December",
+                    "due_date_iso": "2026-12-28",
+                }
+            ]
+        }
+        return httpx.Response(200, json={"message": {"content": json.dumps(inner)}})
+
+    router = AdaptiveExtractionRouter(
+        OllamaExtractorClient(
+            Settings(ollama_enabled=True),
+            transport=httpx.MockTransport(valid_handler),
+        )
+    )
+    ok_out = router.extract(content=note, reference_date=date(2026, 12, 21), mode="adaptive")
+    assert ok_out.model_invoked is True
+    assert ok_out.accepted_model_candidates == 1
+    assert len(ok_out.candidates) == 1
+    cand = ok_out.candidates[0]
+    assert cand.fields["promisor"].normalized_value == "I"
+    assert note[cand.fields["promisor"].span_start : cand.fields["promisor"].span_end] == "I"
+    assert cand.fields["recipient"].normalized_value == "Omar"
+    assert cand.fields["item"].normalized_value == "the draft"
+    assert cand.fields["due_date"].normalized_value == "2026-12-28"
+    assert ok_out.surviving_error_count == 0
+
+    def bad_date_handler(_request: httpx.Request) -> httpx.Response:
+        inner = {
+            "candidates": [
+                {
+                    "clause_text": note,
+                    "promisor": "I",
+                    "recipient": "Omar",
+                    "item": "the draft",
+                    "due_date_text": "28 December",
+                    "due_date_iso": "2099-01-01",
+                }
+            ]
+        }
+        return httpx.Response(200, json={"message": {"content": json.dumps(inner)}})
+
+    bad_out = AdaptiveExtractionRouter(
+        OllamaExtractorClient(
+            Settings(ollama_enabled=True),
+            transport=httpx.MockTransport(bad_date_handler),
+        )
+    ).extract(content=note, reference_date=date(2026, 12, 21), mode="model_only")
+    assert len(bad_out.candidates) == 1
+    assert bad_out.candidates[0].fields["due_date"].value_status == "unknown"
+    assert bad_out.raw_errors_by_reason.get("date_mismatch_with_evidence") == 1
+
+    def date_no_quote_handler(_request: httpx.Request) -> httpx.Response:
+        inner = {
+            "candidates": [
+                {
+                    "clause_text": note,
+                    "promisor": "I",
+                    "recipient": "Omar",
+                    "item": "the draft",
+                    "due_date_text": None,
+                    "due_date_iso": "2026-12-28",
+                }
+            ]
+        }
+        return httpx.Response(200, json={"message": {"content": json.dumps(inner)}})
+
+    no_q = AdaptiveExtractionRouter(
+        OllamaExtractorClient(
+            Settings(ollama_enabled=True),
+            transport=httpx.MockTransport(date_no_quote_handler),
+        )
+    ).extract(content=note, reference_date=date(2026, 12, 21), mode="model_only")
+    assert no_q.candidates[0].fields["due_date"].value_status == "unknown"
+    assert no_q.raw_errors_by_reason.get("date_without_evidence") == 1
+
+    def missing_clause_handler(_request: httpx.Request) -> httpx.Response:
+        inner = {
+            "candidates": [
+                {
+                    "clause_text": "Not in the note at all.",
+                    "promisor": "I",
+                    "recipient": "Omar",
+                    "item": "the draft",
+                    "due_date_text": None,
+                    "due_date_iso": None,
+                }
+            ]
+        }
+        return httpx.Response(200, json={"message": {"content": json.dumps(inner)}})
+
+    miss = AdaptiveExtractionRouter(
+        OllamaExtractorClient(
+            Settings(ollama_enabled=True),
+            transport=httpx.MockTransport(missing_clause_handler),
+        )
+    ).extract(content=note, reference_date=date(2026, 12, 21), mode="model_only")
+    assert miss.candidates == ()
+    assert miss.raw_errors_by_reason.get("clause_text_not_found") == 1
+
+    dup_note = "I gave Omar my word. I gave Omar my word."
+
+    def dup_clause_handler(_request: httpx.Request) -> httpx.Response:
+        inner = {
+            "candidates": [
+                {
+                    "clause_text": "I gave Omar my word.",
+                    "promisor": "I",
+                    "recipient": "Omar",
+                    "item": "my word",
+                    "due_date_text": None,
+                    "due_date_iso": None,
+                }
+            ]
+        }
+        return httpx.Response(200, json={"message": {"content": json.dumps(inner)}})
+
+    dup_out = AdaptiveExtractionRouter(
+        OllamaExtractorClient(
+            Settings(ollama_enabled=True),
+            transport=httpx.MockTransport(dup_clause_handler),
+        )
+    ).extract(content=dup_note, reference_date=date(2026, 12, 21), mode="model_only")
+    assert dup_out.candidates == ()
+    assert dup_out.raw_errors_by_reason.get("ambiguous_clause_span") == 1
+
+
+def test_model_first_falls_back_on_empty_or_invalid_model_output() -> None:
+    import json
+
+    note = "I promised Priya the roadmap by 28 December 2026."
+
+    def empty_candidates(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"message": {"content": '{"candidates":[]}'}})
+
+    router_empty = AdaptiveExtractionRouter(
+        OllamaExtractorClient(
+            Settings(ollama_enabled=True),
+            transport=httpx.MockTransport(empty_candidates),
+        )
+    )
+    model_first = router_empty.extract(
+        content=note, reference_date=date(2026, 12, 21), mode="model"
+    )
+    assert model_first.fallback_triggered is True
+    assert "MODEL_FALLBACK_EMPTY_OUTPUT" in model_first.routing_reasons
+    assert len(model_first.candidates) == 1
+    assert model_first.candidates[0].fields["recipient"].normalized_value == "Priya"
+
+    model_only = router_empty.extract(
+        content=note,
+        reference_date=date(2026, 12, 21),
+        mode="model_only",
+    )
+    assert model_only.fallback_triggered is False
+    assert model_only.candidates == ()
+
+    def invalid_candidate(_request: httpx.Request) -> httpx.Response:
+        inner = {
+            "candidates": [
+                {
+                    "clause_text": "Hallucinated clause absent from note.",
+                    "promisor": "I",
+                    "recipient": "Mallory",
+                    "item": "fake item",
+                    "due_date_text": None,
+                    "due_date_iso": None,
+                }
+            ]
+        }
+        return httpx.Response(200, json={"message": {"content": json.dumps(inner)}})
+
+    router_invalid = AdaptiveExtractionRouter(
+        OllamaExtractorClient(
+            Settings(ollama_enabled=True),
+            transport=httpx.MockTransport(invalid_candidate),
+        )
+    )
+    fallback_invalid = router_invalid.extract(
+        content=note,
+        reference_date=date(2026, 12, 21),
+        mode="model",
+    )
+    assert fallback_invalid.fallback_triggered is True
+    assert len(fallback_invalid.candidates) == 1
+    assert fallback_invalid.candidates[0].fields["recipient"].normalized_value == "Priya"
+
+
+def test_evaluator_null_metrics_for_zero_predictions_and_empty_model_counter() -> None:
+    from evaluation.dataset import EvalExample, LabelledCommitment
+    from evaluation.evaluator import evaluate_mode
+
+    examples = [
+        EvalExample(
+            example_id="e1",
+            split="dev",
+            category="explicit",
+            reference_date="2026-12-21",
+            content="I promised Priya the roadmap by 24 December 2026.",
+            expected=[LabelledCommitment("I", "Priya", "the roadmap", "2026-12-24", 0, 49)],
+            requires_model=False,
+        )
+    ]
+    model_only_sum, _ = evaluate_mode(
+        examples=examples,
+        mode="model_only",
+        use_real_ollama=False,
+    )
+    assert model_only_sum["field_span_accuracy"] is None
+    assert model_only_sum["semantic_evidence_accuracy"] is None
+    assert model_only_sum["unsupported_candidate_rate"] is None
+    assert model_only_sum["duplicate_candidate_rate"] is None
+    assert model_only_sum["empty_model_output_count"] == 1
+    assert model_only_sum["empty_model_output_on_positive_count"] == 1
+    assert model_only_sum["empty_model_output_rate"] == 1.0
+
+    rules_sum, _ = evaluate_mode(examples=examples, mode="rules", use_real_ollama=False)
+    assert rules_sum["ai_calls_avoided"] is None
+    assert rules_sum["routing_errors"] == 0

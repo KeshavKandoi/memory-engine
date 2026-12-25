@@ -226,7 +226,11 @@ def evaluate_mode(
     ai_fallbacks = 0
     ai_invocations = 0
     ai_calls_avoided = 0
+    correctly_skipped = 0
     routing_errors = 0
+    routing_errors_by_category: dict[str, int] = {}
+    empty_model_outputs = 0
+    empty_model_outputs_on_positive = 0
     raw_model_errors = 0
     raw_errors_by_reason: dict[str, int] = {}
     rejected_model_candidates = 0
@@ -250,6 +254,14 @@ def evaluate_mode(
 
         if outcome.model_invoked:
             ai_invocations += 1
+            if (
+                outcome.model_status == "ok"
+                and outcome.accepted_model_candidates == 0
+                and outcome.rejected_model_candidates == 0
+            ):
+                empty_model_outputs += 1
+                if ex.expected:
+                    empty_model_outputs_on_positive += 1
         if outcome.model_status == "timeout":
             model_timeouts += 1
         if outcome.model_status != "skipped":
@@ -258,8 +270,13 @@ def evaluate_mode(
             rule_resolved += 1
             if ex.requires_model:
                 routing_errors += 1
+                routing_errors_by_category[ex.category] = (
+                    routing_errors_by_category.get(ex.category, 0) + 1
+                )
             else:
-                ai_calls_avoided += 1
+                correctly_skipped += 1
+                if mode == "adaptive":
+                    ai_calls_avoided += 1
 
         raw_model_errors += outcome.raw_model_error_count
         for r_key, r_cnt in outcome.raw_errors_by_reason.items():
@@ -405,22 +422,30 @@ def evaluate_mode(
         },
         "exact_candidate_span_accuracy": round(exact_candidate_spans / tp, 4) if tp else 0.0,
         "field_span_accuracy": (
-            round(field_span_valid / field_span_total, 4) if field_span_total else 1.0
+            round(field_span_valid / field_span_total, 4) if field_span_total else None
         ),
         "semantic_evidence_accuracy": (
-            round(semantic_valid_count / total_predicted, 4) if total_predicted else 1.0
+            round(semantic_valid_count / total_predicted, 4) if total_predicted else None
         ),
         "unsupported_candidate_rate": (
-            round(unsupported_candidates / total_predicted, 4) if total_predicted else 0.0
+            round(unsupported_candidates / total_predicted, 4) if total_predicted else None
         ),
         "duplicate_candidate_rate": (
-            round(duplicate_candidates / total_predicted, 4) if total_predicted else 0.0
+            round(duplicate_candidates / total_predicted, 4) if total_predicted else None
         ),
         "rule_resolution_rate": round(rule_resolved / len(examples), 4) if examples else 0.0,
         "ai_fallback_rate": round(ai_fallbacks / len(examples), 4) if examples else 0.0,
         "ai_invocation_count": ai_invocations,
-        "ai_calls_avoided": ai_calls_avoided,
-        "routing_errors": routing_errors,
+        "ai_calls_avoided": ai_calls_avoided if mode == "adaptive" else None,
+        "correctly_skipped_examples": correctly_skipped,
+        "routing_errors": routing_errors if mode == "adaptive" else 0,
+        "routing_errors_by_category": routing_errors_by_category if mode == "adaptive" else {},
+        "requires_model_missed_count": routing_errors,
+        "empty_model_output_count": empty_model_outputs,
+        "empty_model_output_on_positive_count": empty_model_outputs_on_positive,
+        "empty_model_output_rate": (
+            round(empty_model_outputs / ai_invocations, 4) if ai_invocations else None
+        ),
         "raw_model_errors": raw_model_errors,
         "raw_model_errors_by_reason": raw_errors_by_reason,
         "rejected_model_candidates": rejected_model_candidates,

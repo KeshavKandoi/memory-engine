@@ -221,9 +221,17 @@ class AdaptiveExtractionRouter:
                     reference_date=reference_date,
                 )
             )
-            fallback_triggered = model_res.status != "ok"
-            if fallback_triggered:
+            fallback_triggered = False
+            if model_res.status != "ok":
+                fallback_triggered = True
                 routing_reasons.append(f"MODEL_FALLBACK_{model_res.status.upper()}")
+                reconciled = reconcile_candidates_detailed(validated_rule_candidates, [])
+            elif not validated_model and validated_rule_candidates:
+                fallback_triggered = True
+                if model_res.candidates:
+                    routing_reasons.append("MODEL_FALLBACK_INVALID_CANDIDATES")
+                else:
+                    routing_reasons.append("MODEL_FALLBACK_EMPTY_OUTPUT")
                 reconciled = reconcile_candidates_detailed(validated_rule_candidates, [])
             else:
                 reconciled = reconcile_candidates_detailed(
