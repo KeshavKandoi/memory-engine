@@ -1,12 +1,12 @@
-- Default mode is `rules` because historical 100-sample Ollama evaluation showed `rules` (100% precision, 94.52% F1, 0.0683 ms) outperformed `adaptive` (95.83% precision, 92.62% F1, 615.73 ms); re-evaluate with real Ollama before switching the default.
-- Worth preserving: composite `(user_id, id)` foreign keys enforce tenant isolation inside PostgreSQL alongside repository filters.
-- Worth preserving: `FOR SHARE` on evidence notes before `FOR UPDATE` on commitments and `user_change_cursors` prevents confirmation-vs-revocation races and deadlocks.
-- Snapshot safety: `GET /brief`, `GET /commitments/{id}`, and `GET /notes/{id}/candidates` use `REPEATABLE READ READ ONLY` transactions so multi-query reads cannot observe torn state under concurrent corrections or revocations.
-- Extraction hardening: shared non-commitment guards reject negation, uncertainty, conditional clauses, reported speech, quoted instructions, prompt injections, metadata headers, correction-only updates, cross-clause spans, and unrelated dates before reconciliation.
-- Evidence preservation: rule candidates are never overwritten by conflicting AI output; action verbs preceding a recipient (`send the proposal`) are verified inside the same clause instead of silently dropped.
-- Revocation choice: revoking a correction note never silently restores superseded field values; revoking an origin note excludes the commitment from `GET /brief` even if fields were later corrected.
-- Date assumption: relative expressions resolve against `notes.reference_date` (creation date in `APP_TIMEZONE`); ambiguous slash dates such as `03/04/2027` stay `ambiguous`.
-- Change feed trade-off: per-user `user_change_cursors` row locks held until commit guarantee strict commit-consistent ordering with no skipped events, at the cost of write serialization per individual user.
-- Scalability bottleneck: `GET /brief` returns all matching commitments unpaginated, causing ORM/Pydantic serialization latency to grow for users with thousands of confirmed commitments.
-- Security scope: `X-User-ID` is an assignment-level simulated caller identifier, not production authentication or authorization.
-- Pending manual runs: updated real-Ollama evaluations (held-out and independent datasets), upgraded k6 lifecycle/stress/spike/soak/breakpoint suites, 100k/1M scalability seeding, and disposable PostgreSQL restart tests were not executed automatically.
+- Worth keeping: composite `(user_id, id)` foreign keys enforce tenant isolation inside PostgreSQL alongside repository filters.
+- Worth keeping: consistent lock ordering (`FOR SHARE` on evidence notes, `FOR UPDATE` on commitments/candidates, then `user_change_cursors`) eliminates confirmation-vs-revocation races and deadlocks.
+- Worth keeping: `REPEATABLE READ READ ONLY` transactions on `GET /brief`, `GET /commitments/{id}`, and `GET /notes/{id}/candidates` prevent torn multi-query snapshots.
+- Worth keeping: default `EXTRACTION_MODE=rules` keeps the core service offline-capable, deterministic, and sub-millisecond; on the frozen 300-example conditional-audit set, rules achieved 100% precision (121 TP, 0 FP, 29 FN, 0.17 ms avg) while real `qwen2.5:3b` adaptive reached 100% precision / 94% recall (141 TP, 0 FP, 9 FN, 150.92 ms avg, 20 AI calls).
+- Worth keeping: revoking a correction note never silently restores superseded values, and revoking an origin note excludes the commitment from `GET /brief` even after later field corrections.
+- Worth revisiting: `tasks.title` is set only at confirmation (allowing arbitrary caller text) and is never updated on `PATCH`, correction, or revocation, so task titles can contradict their commitment.
+- Worth revisiting: `GET /brief` is unpaginated, so heavy-user ORM/Pydantic serialization grew from 2.65 ms (1k notes) to 30.46 ms (10k notes) while SQL stayed 0.45 ms.
+- Worth revisiting: the gerund verb guard in `app/extraction/evidence.py` rejected all 9 false negatives in the frozen conditional-audit adaptive run, and `qwen2.5:3b` still makes occasional item-boundary mismatches.
+- Trade-off: per-user `user_change_cursors` row locks held until commit guarantee gap-free commit-consistent change-feed ordering, at the cost of serializing concurrent writes for one hot user (299.38 req/s vs 622.35 req/s for 20 independent VUs).
+- Optional stretch implemented: `GET /changes` provides the commit-consistent transactional outbox with HMAC-bound opaque forward cursors.
+- Limitations / simulated scope: `X-User-ID` is simulated caller identity (not production auth), relative dates anchor to `notes.reference_date` in `APP_TIMEZONE`, and evaluation sets are synthetic rather than real meeting transcripts.
+- Skipped / unexecuted runs: `stress.js`, `spike.js`, `soak.js`, `breakpoint.js`, `100k`/`1M` scalability seeding, and disposable PostgreSQL restart tests were not executed automatically.
