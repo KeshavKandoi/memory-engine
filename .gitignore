@@ -12,10 +12,8 @@ __pycache__/
 results/raw/
 results/*.csv
 results/diagnostics_*.json
-!results/.gitkeep
 !results/benchmark_1k.json
 !results/benchmark_10k.json
-!results/extraction_evaluation.json
 !results/extraction_real_100.json
 evaluation/generated/
 /models/

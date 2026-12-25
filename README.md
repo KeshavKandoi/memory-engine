@@ -129,4 +129,4 @@ Verified collection: **135 tests** (`134` mandatory + `1` optional `@pytest.mark
 - [docs/API.md](docs/API.md) — header/span/date rules, executable `curl` walkthrough, and JSON payloads.
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md) — all evaluation datasets, hot-user & before/after k6 tables, `1k`/`10k` DB runs, race checks, and commands.
 - [docs/TESTING.md](docs/TESTING.md) — suite inventory, concurrency/security/recovery details, CI workflow, and destructive restart steps.
-- [NOTES.md](NOTES.md) — design reflections and skipped work · [BENCHMARKS.md](BENCHMARKS.md) — historical pre-hardening baselines.
+- [NOTES.md](NOTES.md) — design reflections, caveats, and skipped work.

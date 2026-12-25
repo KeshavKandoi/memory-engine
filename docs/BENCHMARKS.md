@@ -1,6 +1,6 @@
 # Benchmarks and Extraction Evaluation
 
-This document consolidates every verified extraction evaluation, k6 workload, before/after optimization run, and direct PostgreSQL benchmark stored in `results/`. Historical pre-hardening Docker baselines are preserved verbatim in [../BENCHMARKS.md](../BENCHMARKS.md).
+This document consolidates every verified extraction evaluation, k6 workload, before/after optimization run, direct PostgreSQL benchmark, and historical pre-hardening baseline (consolidated from the removed root `BENCHMARKS.md`, preserved in Git commit `bb0d17c`).
 
 ## Extraction Evaluation
 
@@ -39,7 +39,8 @@ Notes:
 
 - `eval_validation_v2_*` preceded the conditional-guard fix (all 8 FPs were conditional clauses).
 - In `extraction_quote_fix_600.json`, `model_only` had `318/365` accepted candidates with field mismatches (`180` raw model errors) and `adaptive` had `18/48` accepted model candidates with field mismatches; `model` achieves `100%` recall via fallback to validated rule candidates.
-- Historical pre-fix/regression artifacts retained for auditability: [extraction_real_100.json](../results/extraction_real_100.json) (initial baseline where `adaptive` scored `95.83%` P / `92.62%` F1, `615.73 ms` avg), [extraction_post_fix_100.json](../results/extraction_post_fix_100.json) (intermediate regression where `model_only` returned `0` candidates across `100` calls before the quote-anchor fix), and [extraction_evaluation.json](../results/extraction_evaluation.json) (mock-transport 600-example run; does not measure LLM quality).
+- Historical pre-fix/regression artifacts retained for auditability: [extraction_real_100.json](../results/extraction_real_100.json) (initial baseline where `adaptive` scored `95.83%` P / `92.62%` F1, `615.73 ms` avg; in that older script version, `false_positive_rate` computed false discovery rate `FP / (TP + FP)`, `surviving_model_errors` was hardcoded to `0`, and `model` fell back to rules when unavailable/empty) and [extraction_post_fix_100.json](../results/extraction_post_fix_100.json) (intermediate regression where `model_only` returned `0` candidates across `100` calls before the quote-anchor fix).
+- Removed after archiving outside the repository (still available at Git commit `bb0d17c`): mock-transport `results/extraction_evaluation.json` (600 held-out examples returning empty JSON; `rules` TP `366`, FP `0`, FN `48`, P `100.00%`, R `88.41%`, F1 `93.85%`, exact field `90.16%`, avg `0.0675 ms`; does not measure LLM quality) and intermediate diagnostic dumps `extraction_post_fix_diagnostics.json`, `extraction_quote_fix_diagnostics_100.json`, `extraction_quote_fix_diagnostics_600.json`, and `extraction_independent_diagnostics.json`.
 
 ## k6 Mixed and Hot-User Benchmarks
 
@@ -134,9 +135,17 @@ PYTHONPATH=. .venv/bin/python -m scripts.monitor_resources --interval 2 --sample
 PYTHONPATH=. .venv/bin/python -m scripts.summarize_benchmarks --results-dir results --output results/summary_report.json
 ```
 
+## Historical Pre-Hardening Docker HTTP Baselines
+
+Consolidated from root `BENCHMARKS.md` (Git commit `bb0d17c`). These earlier k6 runs exercised **only note creation and brief retrieval**, not the full commitment lifecycle.
+
+| Workload | Duration | Max VUs | Requests | Success Rate | HTTP Error Rate | Avg (ms) | P50 (ms) | P90 (ms) | P95 (ms) | P99 (ms) | Throughput |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Docker HTTP smoke | 15s | 1 | 3,976 | 100% | 0% | 3.60 | 2.92 | 6.39 | 7.60 | 12.52 | 264.97 req/s |
+| Docker HTTP load | 75s | 25 | 29,484 | 100% | 0% | 34.98 | 33.36 | 63.67 | 71.90 | 88.18 | 393.10 req/s |
+
 ## Limitations and Unexecuted Work
 
 - All extraction corpora are synthetic templates rather than real meeting transcripts.
 - All k6 and PostgreSQL runs occurred on one local Apple M1 Pro laptop; starting database sizes were not reset across runs. No multi-host or 1M-user capacity claims are made.
-- `stress.js`, `spike.js`, `soak.js`, `breakpoint.js`, `100k`/`1M` synthetic datasets, and disposable PostgreSQL restart tests remain prepared but unexecuted.
-- See [../BENCHMARKS.md](../BENCHMARKS.md) for historical pre-hardening Docker HTTP smoke/load baselines.
+- `stress.js`, `spike.js`, `soak.js`, `breakpoint.js`, `100k`/`1M` synthetic datasets, and disposable PostgreSQL restart tests remain prepared in the repository but unexecuted.
