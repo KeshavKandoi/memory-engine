@@ -53,3 +53,14 @@ The following runs are prepared and must be executed manually against the update
 See [README.md](README.md) for copy-paste commands for every evaluation, k6 profile, synthetic dataset scale, resource monitor, and report summary run.
 
 Use `scripts/summarize_benchmarks.py` to generate a unified JSON summary strictly from real result artifacts inside `results/`.
+
+## Memory Engine submission measurements
+
+Both 60-second k6 runs used rules extraction. These are historical HTTP results. Starting database sizes were not controlled across runs. The unpaginated brief grows with each user's supported commitments.
+
+| Artifact | Workload | HTTP requests | Observations |
+| --- | --- | ---: | --- |
+| [Mixed](results/raw/mixed_100vu_60s_4workers_opt.json) | 100 independent VUs | 48,111 | 772.6 requests/s, HTTP P95 284.5 ms |
+| [Hot user](results/raw/hot_user_20vu_60s.json) | 20 VUs sharing one identity | 18,121 | 37 expected conflicts, zero unexpected errors and zero detected consistency violations |
+
+The hot-user script skips the revoked-claim check during contention. The counters cover only the assertions executed. The real Ollama smoke test checks response status. See the historical extraction table for model quality measurements.

@@ -287,7 +287,7 @@ def test_optional_real_ollama_smoke() -> None:
     cfg = Settings(ollama_enabled=True, ollama_model="qwen2.5:3b", ollama_timeout_seconds=30.0)
     ollama = OllamaExtractorClient(cfg)
     result = ollama.extract("I promised Priya the roadmap by 28 December.", "2026-12-20")
-    assert result.status in {"ok", "unavailable", "timeout", "invalid_response"}
+    assert result.status == "ok"
 
 
 def test_rollback_on_correction_and_revocation_failure(client) -> None:

@@ -7,7 +7,7 @@ from app.exceptions import DomainError, PreconditionRequiredError
 from app.services.memory_service import MemoryService
 
 _SAFE_USER_ID_RE = re.compile(r"^[A-Za-z0-9._:@\-]{1,128}$")
-_IF_MATCH_RE = re.compile(r'^(?:W/)?"?(\d+)"?$')
+_IF_MATCH_RE = re.compile(r'^(?:W/)?("?)([0-9]{1,19})\1$')
 
 
 def get_memory_service(request: Request) -> MemoryService:
@@ -45,7 +45,7 @@ def parse_optional_if_match(
             message="If-Match header must contain a positive integer version or quoted ETag",
             status_code=400,
         )
-    version = int(match.group(1))
+    version = int(match.group(2))
     if version < 1:
         raise DomainError(
             code="invalid_if_match",

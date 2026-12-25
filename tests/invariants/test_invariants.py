@@ -275,6 +275,23 @@ def test_invariant_9_cross_user_isolation(client: TestClient) -> None:
     cand_id = bundle["candidate"]["id"]
     comm_id = bundle["confirm"]["commitment"]["id"]
 
+    assert (
+        client.get(f"/notes/{note_id}/candidates", headers=user_headers("bob")).status_code == 404
+    )
+    assert (
+        client.post(
+            f"/commitments/{comm_id}/corrections",
+            json={
+                "source_note_id": note_id,
+                "expected_version": 1,
+                "corrected_fields": [
+                    {"field_name": "item", "value": "roadmap", "span_start": 21, "span_end": 28}
+                ],
+            },
+            headers=user_headers("bob"),
+        ).status_code
+        == 404
+    )
     assert client.get(f"/notes/{note_id}", headers=user_headers("bob")).status_code == 404
     assert client.get(f"/candidates/{cand_id}", headers=user_headers("bob")).status_code == 404
     assert client.get(f"/commitments/{comm_id}", headers=user_headers("bob")).status_code == 404

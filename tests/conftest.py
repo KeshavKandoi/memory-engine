@@ -13,7 +13,7 @@ from app.database import get_engine, reset_engine
 from app.main import create_app
 
 DEFAULT_TEST_DB_URL = (
-    "postgresql+psycopg://memory_engine:memory_engine@127.0.0.1:5432/memory_engine"
+    "postgresql+psycopg://memory_engine:memory_engine@127.0.0.1:5432/memory_engine_test"
 )
 
 TRUNCATE_SQL = (
@@ -49,7 +49,7 @@ def test_database_url() -> str:
 @pytest.fixture(scope="session")
 def ensure_postgres_schema(test_database_url: str) -> Generator[str, None, None]:
     if not postgres_is_available(test_database_url):
-        msg = f"PostgreSQL is not reachable at {test_database_url}"
+        msg = "PostgreSQL test database is unreachable"
         if os.environ.get("REQUIRE_POSTGRES") == "1":
             pytest.fail(msg)
         pytest.skip(msg)

@@ -81,15 +81,22 @@ OLLAMA_ENABLED=true EXTRACTION_MODE=adaptive uvicorn app.main:app --host 127.0.0
 
 ## Automated Tests
 
+The fixtures truncate tables before tests. Create a fresh disposable database once and use it exclusively for testing. Adjust credentials for legacy installations.
+
+```bash
+docker compose exec postgres sh -c 'createdb -U "$POSTGRES_USER" memory_engine_test'
+export TEST_DATABASE_URL=postgresql+psycopg://memory_engine:memory_engine@localhost:5432/memory_engine_test
+```
+
 ```bash
 .venv/bin/ruff check app migrations tests evaluation scripts
 .venv/bin/ruff format --check app migrations tests evaluation scripts
 .venv/bin/pytest tests/unit tests/property_based
 
-REQUIRE_POSTGRES=1 TEST_DATABASE_URL=postgresql+psycopg://memory_engine:memory_engine@localhost:5432/memory_engine \
+REQUIRE_POSTGRES=1 TEST_DATABASE_URL="$TEST_DATABASE_URL" \
   .venv/bin/pytest -m "not ollama and not destructive"
 
-TEST_DATABASE_URL=postgresql+psycopg://memory_engine:memory_engine@localhost:5432/memory_engine \
+TEST_DATABASE_URL="$TEST_DATABASE_URL" \
   .venv/bin/pytest tests/concurrency
 
 .venv/bin/pytest -m ollama

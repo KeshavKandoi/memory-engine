@@ -385,3 +385,19 @@ def test_direct_validation_error_with_custom_exception_object() -> None:
             "ctx": {"limit_value": 1},
         }
     ]
+
+
+def test_invalid_wire_values(client: TestClient) -> None:
+    import base64
+
+    headers = user_headers("audit")
+    cursor = base64.urlsafe_b64encode('{"p":1,"s":"é"}'.encode()).decode()
+    assert client.get("/changes", params={"after": cursor}, headers=headers).status_code == 400
+    for version in ['"1', '1"', "9" * 5000]:
+        response = client.patch(
+            "/commitments/00000000-0000-0000-0000-000000000001",
+            headers={**headers, "If-Match": version},
+            json={"status": "cancelled"},
+        )
+        assert response.status_code == 400
+    assert client.post("/notes", json={"content": "x\x00y"}, headers=headers).status_code == 422

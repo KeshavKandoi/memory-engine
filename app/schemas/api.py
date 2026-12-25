@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 FieldNameLiteral = Literal["promisor", "recipient", "item", "due_date"]
 ExtractionModeLiteral = Literal["rules", "model", "model_only", "adaptive"]
@@ -26,7 +26,16 @@ class EvidenceSpanSchema(BaseModel):
         return self
 
 
-class CreateNoteRequest(BaseModel):
+class TextRequest(BaseModel):
+    @field_validator("*")
+    @classmethod
+    def validate_text(cls, value: Any) -> Any:
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError("Text cannot contain a null character")
+        return value
+
+
+class CreateNoteRequest(TextRequest):
     model_config = ConfigDict(
         extra="forbid",
         json_schema_extra={"example": {"content": "I promised Priya the roadmap by 24 December."}},
@@ -44,7 +53,7 @@ class NoteResponse(BaseModel):
     revocation_reason: str | None = None
 
 
-class RevokeNoteRequest(BaseModel):
+class RevokeNoteRequest(TextRequest):
     model_config = ConfigDict(
         extra="forbid",
         json_schema_extra={"example": {"reason": "Source meeting note retracted"}},
@@ -114,7 +123,7 @@ class ExtractNoteResponse(BaseModel):
     candidates: list[CandidateResponse]
 
 
-class ConfirmCandidateRequest(BaseModel):
+class ConfirmCandidateRequest(TextRequest):
     model_config = ConfigDict(
         extra="forbid",
         json_schema_extra={"example": {"task_title": "Send roadmap to Priya"}},
@@ -176,7 +185,7 @@ class ConfirmCandidateResponse(BaseModel):
     idempotency_replayed: bool = False
 
 
-class FactualFieldUpdate(BaseModel):
+class FactualFieldUpdate(TextRequest):
     model_config = ConfigDict(extra="forbid")
 
     field_name: FieldNameLiteral
@@ -218,7 +227,7 @@ class PatchCommitmentRequest(BaseModel):
         return self
 
 
-class CorrectionFieldInput(BaseModel):
+class CorrectionFieldInput(TextRequest):
     model_config = ConfigDict(extra="forbid")
 
     field_name: FieldNameLiteral

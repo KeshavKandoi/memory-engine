@@ -50,7 +50,7 @@ def decode_cursor(*, secret: str, user_id: str, cursor: str) -> int:
         raise DomainError(
             code="invalid_cursor", message="Invalid change feed cursor", status_code=400
         )
-    if not isinstance(sig, str):
+    if not isinstance(sig, str) or not sig.isascii():
         raise DomainError(
             code="invalid_cursor", message="Invalid change feed cursor", status_code=400
         )

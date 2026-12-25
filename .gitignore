@@ -20,3 +20,7 @@ results/diagnostics_*.json
 evaluation/generated/
 /models/
 .DS_Store
+
+!results/raw/
+results/raw/*
+!results/raw/hot_user_20vu_60s.json
