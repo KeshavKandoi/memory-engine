@@ -44,7 +44,7 @@ Allowed enum values enforced by `CHECK` constraints:
 
 ## Database Design and ER Diagram
 
-Schema definitions live in [app/models/entities.py](../app/models/entities.py), initialized by [migrations/versions/20261225_initial.py](../migrations/versions/20261225_initial.py), refined by [migrations/versions/20261226_drop_dup_change_idx.py](../migrations/versions/20261226_drop_dup_change_idx.py), and extended with `tasks.title_source` by [migrations/versions/20261226_task_title_source.py](../migrations/versions/20261226_task_title_source.py).
+Schema definitions live in [app/models/entities.py](../app/models/entities.py), initialized by [migrations/versions/20261225_initial.py](../migrations/versions/20261225_initial.py), refined by [migrations/versions/20261226_drop_dup_change_idx.py](../migrations/versions/20261226_drop_dup_change_idx.py), and extended with `tasks.title_source` by [migrations/versions/20261226_task_title_source.py](../migrations/versions/20261226_task_title_source.py). [Legacy label recovery](../migrations/versions/20261226_restore_task_labels.py) checks original confirmation fingerprints to recover caller labels on upgrade. A restored commitment resynchronizes the task deadline with its supported due date.
 
 ```mermaid
 erDiagram

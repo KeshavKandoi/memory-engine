@@ -637,6 +637,7 @@ def test_patch_restores_missing_required_evidence_on_valid_item_update(client: T
     assert restored.json()["support_status"] == "supported"
     assert restored.json()["status"] == "confirmed"
     assert restored.json()["item"] == c_item
+    assert restored.json()["task"]["due_date"] == restored.json()["due_date"] == "2026-12-24"
     assert restored.json()["task"]["title"] == "the migration spec (for Priya)"
     brief = client.get("/brief?date=2026-12-24", headers=user_headers("alice")).json()
     assert len(brief["items"]) == 1

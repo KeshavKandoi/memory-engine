@@ -48,7 +48,7 @@ Notes:
 
 Environment: local Apple M1 Pro (8 logical cores, 16 GB RAM), `EXTRACTION_MODE=rules`, 4 Uvicorn workers, `DATABASE_POOL_SIZE=10`, `DATABASE_MAX_OVERFLOW=10` per worker, PostgreSQL 16 (`max_connections=200`). Virtual users (VUs) are closed-loop concurrent clients, not unique production users.
 
-Weights: brief `40%`, note create `20%`, extract `15%`, confirm `10%`, correction `10%`, revoke `5%` (plus change-feed reads). All configured checks and thresholds passed.
+Weights: brief `40%`, note create `20%`, extract `15%`, confirm `10%`, correction `10%`, revoke `5%` (plus change-feed reads). The historical runs below passed their thresholds. A submission rerun with four workers and concurrent background monitoring missed two 100-VU thresholds (P95 create 321.57 ms and confirm 617.40 ms). All 58,575 checks passed. Starting database sizes varied.
 
 | Artifact | VUs | Duration | HTTP Reqs | HTTP req/s | Biz Ops/s | Avg (ms) | P50 (ms) | P95 (ms) | P99 (ms) | Max (ms) | Unexp. Errors | Expected Conflicts | Violations |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -150,4 +150,4 @@ Consolidated from root `BENCHMARKS.md` (Git commit `bb0d17c`). These earlier k6 
 
 - All extraction corpora are synthetic templates rather than real meeting transcripts.
 - All k6 and PostgreSQL runs occurred on one local Apple M1 Pro laptop; starting database sizes were not reset across runs. No multi-host or 1M-user capacity claims are made.
-- `stress.js`, `spike.js`, `soak.js`, `breakpoint.js`, `100k`/`1M` synthetic datasets, and disposable PostgreSQL restart tests remain prepared in the repository but unexecuted.
+- The submission audit exercised a disposable database restart and a 15-minute, 10-VU soak (note creation and brief reads). Stress, spike, breakpoint and 100k/1M seeding remain unexecuted.

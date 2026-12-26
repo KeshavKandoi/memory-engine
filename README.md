@@ -19,7 +19,7 @@ Default mode (`EXTRACTION_MODE=rules`, `OLLAMA_ENABLED=false`) runs offline with
 
 ```bash
 cp .env.example .env
-docker compose up --build
+docker compose up --build -d --wait
 curl -sS http://127.0.0.1:8000/health
 ```
 
@@ -92,7 +92,7 @@ Artifacts: [eval_conditional_audit_rules_post_audit.json](results/raw/eval_condi
 
 ## Performance Results
 
-Hardened 60s mixed lifecycle k6 runs (`rules`, 4 Uvicorn workers, `pool_size=10`, `max_overflow=10`/worker, PostgreSQL 16 `max_connections=200`, Apple M1 Pro). All thresholds passed; VUs are closed-loop concurrent clients, not unique users.
+Historical hardened 60s mixed lifecycle k6 runs (`rules`, 4 Uvicorn workers, `pool_size=10`, `max_overflow=10`/worker, PostgreSQL 16 `max_connections=200`, Apple M1 Pro). These archived runs passed all thresholds; VUs are closed-loop concurrent clients, not unique users.
 
 | VUs | HTTP Reqs | HTTP req/s | Biz Ops/s | Avg (ms) | P95 (ms) | P99 (ms) | Unexp. Errors | Violations | Artifact |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -105,6 +105,8 @@ Hardened 60s mixed lifecycle k6 runs (`rules`, 4 Uvicorn workers, `pool_size=10`
 Fixtures truncate tables — always use a dedicated disposable `TEST_DATABASE_URL`.
 
 ```bash
+python3 -m venv .venv  # Python 3.12+
+.venv/bin/python -m pip install -e '.[dev]'
 docker compose exec postgres sh -c 'createdb -U "$POSTGRES_USER" memory_engine_test'
 export TEST_DATABASE_URL="postgresql+psycopg://memory_engine:memory_engine@localhost:5432/memory_engine_test"
 .venv/bin/ruff check app migrations tests evaluation scripts
@@ -113,7 +115,7 @@ REQUIRE_POSTGRES=1 TEST_DATABASE_URL="$TEST_DATABASE_URL" .venv/bin/pytest -m "n
 .venv/bin/pytest -m ollama
 ```
 
-Verified collection: **140 tests** (`139` mandatory + `1` optional `@pytest.mark.ollama` across `93` functions): unit `73`, concurrency `20`, recovery `12+1`, security `11`, invariants `9`, integration `11`, property-based `3`. Latest mandatory run (PostgreSQL 18.3): `139 passed, 1 deselected in 6.05s`; real Ollama smoke: `1 passed`; Ruff `47 files already formatted`.
+Verified against PostgreSQL 16 with Python 3.15: **141 tests** across 94 functions. The mandatory suite passed 140 cases (73 unit, 20 concurrency, 13 recovery, 11 security, 9 invariants, 11 integration, 3 property-based). The optional live Ollama test passed separately. Ruff checked 48 files.
 
 ## Limitations
 
@@ -121,7 +123,7 @@ Verified collection: **140 tests** (`139` mandatory + `1` optional `@pytest.mark
 - **User-supplied task labels**: `tasks.title_source="generated"` titles stay synced on edits, corrections, and revocations (`"Follow up on unsupported commitment"` when unsupported). Caller-supplied `task_title` values (`title_source="user_label"`) are customizable labels, not source-evidenced claims, and are never returned by `GET /brief`.
 - **Unpaginated brief**: heavy-user `GET /brief` serialization grew from `2.65 ms` (1k notes) to `30.46 ms` (10k) despite `0.45 ms` SQL.
 - **Model boundaries & warning**: `qwen2.5:3b` still produces occasional item-boundary mismatches (`98.00%` exact field on `conditional_audit`); `starlette 1.11.2` emits `StarletteDeprecationWarning` when using `httpx` instead of `httpx2` with `TestClient`.
-- **Evaluation & run scope**: synthetic corpora only; single-laptop benchmarks without reset starting DB sizes; `stress`/`spike`/`soak`/`breakpoint`, `100k`/`1M` seeding, and disposable PG restart tests remain unexecuted.
+- **Run scope**: synthetic data, variable starting DB sizes. A later four-worker audit missed the 100-VU note creation and confirmation P95 limits. Disposable PG restart and a 15-minute soak were exercised. Stress, spike, breakpoint and 100k/1M seeding remain unexecuted.
 
 ## Documentation
 

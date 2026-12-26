@@ -1,5 +1,5 @@
 - Worth keeping: composite `(user_id, id)` foreign keys enforce tenant isolation inside PostgreSQL alongside repository filters.
-- Worth keeping: consistent lock ordering (`FOR SHARE` on evidence notes, `FOR UPDATE` on commitments/candidates, then `user_change_cursors`) eliminates confirmation-vs-revocation races and deadlocks.
+- Worth keeping: consistent lock ordering (`FOR SHARE` on evidence notes, `FOR UPDATE` on commitments/candidates, then `user_change_cursors`) reduces the risk of confirmation-vs-revocation races and deadlocks.
 - Worth keeping: `REPEATABLE READ READ ONLY` transactions on `GET /brief`, `GET /commitments/{id}`, and `GET /notes/{id}/candidates` prevent torn multi-query snapshots.
 - Worth keeping: default `EXTRACTION_MODE=rules` keeps the core service offline-capable, deterministic, and sub-millisecond; post-audit on the frozen 300-example conditional-audit set, rules hit 100% P / 86.67% R (130 TP, 0 FP, 20 FN, 0.17 ms avg) and real `qwen2.5:3b` adaptive hit 100% P / 100% R / 98.00% exact field (150 TP, 0 FP, 0 FN, 138.02 ms avg, 20 AI calls).
 - Worth keeping: revoking a correction note never silently restores superseded values, and revoking an origin note excludes the commitment from `GET /brief` and clears `task.due_date`.
@@ -9,4 +9,4 @@
 - Trade-off: per-user `user_change_cursors` row locks held until commit guarantee gap-free commit-consistent change-feed ordering, at the cost of serializing concurrent writes for one hot user (299.38 req/s vs 622.35 req/s for 20 independent VUs).
 - Optional stretch implemented: `GET /changes` provides the commit-consistent transactional outbox with HMAC-bound opaque forward cursors.
 - Limitations / simulated scope: `X-User-ID` is simulated caller identity (not production auth), relative dates anchor to `notes.reference_date` in `APP_TIMEZONE`, and evaluation sets are synthetic rather than real meeting transcripts.
-- Skipped / unexecuted runs: `stress.js`, `spike.js`, `soak.js`, `breakpoint.js`, `100k`/`1M` scalability seeding, and disposable PostgreSQL restart tests remain unexecuted (though isolated fresh-clone Docker Compose PG+API restart persistence passed).
+- Scope: disposable PostgreSQL restart and 15-minute note/brief soak exercised locally. Stress, spike, breakpoint and 100k/1M synthetic seeding remain unexecuted.

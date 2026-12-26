@@ -968,8 +968,11 @@ class MemoryService:
                 if request.task_status is not None:
                     task.status = request.task_status
                     task_changed = True
-                if "due_date" in changed_field_names:
-                    task.due_date = commitment.due_date_value
+                expected_due_date = (
+                    commitment.due_date_value if commitment.support_status == "supported" else None
+                )
+                if task.due_date != expected_due_date:
+                    task.due_date = expected_due_date
                     task_changed = True
                 if (
                     restores_item
@@ -1147,8 +1150,11 @@ class MemoryService:
             )
             if task is not None:
                 task_changed = False
-                if "due_date" in corrected_field_names:
-                    task.due_date = commitment.due_date_value
+                expected_due_date = (
+                    commitment.due_date_value if commitment.support_status == "supported" else None
+                )
+                if task.due_date != expected_due_date:
+                    task.due_date = expected_due_date
                     task_changed = True
                 if (
                     "promisor" in corrected_field_names

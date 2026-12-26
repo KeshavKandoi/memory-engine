@@ -7,6 +7,8 @@ All database-backed tests run against real PostgreSQL — never SQLite substitut
 ## Setup and Commands
 
 ```bash
+python3 -m venv .venv  # Python 3.12+
+.venv/bin/python -m pip install -e '.[dev]'
 docker compose exec postgres sh -c 'createdb -U "$POSTGRES_USER" memory_engine_test'
 export TEST_DATABASE_URL="postgresql+psycopg://memory_engine:memory_engine@localhost:5432/memory_engine_test"
 
@@ -30,18 +32,18 @@ TEST_DATABASE_URL="$TEST_DATABASE_URL" .venv/bin/pytest tests/concurrency
 
 ## Verified Suite Inventory
 
-Collected via `pytest --collect-only`: **140 tests** (`139` mandatory + `1` optional `@pytest.mark.ollama`). Latest mandatory run on isolated PostgreSQL 18.3: `139 passed, 1 deselected, 1 warning (StarletteDeprecationWarning) in 6.05s`; optional Ollama smoke: `1 passed in 4.77s`; Ruff `47 files already formatted`.
+Verified against PostgreSQL 16 with Python 3.15: **141 tests** across 94 functions. The mandatory suite passed 140 cases (73 unit, 20 concurrency, 13 recovery, 11 security, 9 invariants, 11 integration, 3 property-based). The optional live Ollama test passed separately. Ruff checked 48 files.
 
 | File | Mandatory Cases | Optional (`ollama`) | Functions |
 | --- | ---: | ---: | ---: |
 | `tests/unit/test_extraction.py` | 73 | 0 | 34 |
 | `tests/concurrency/test_concurrency.py` | 20 | 0 | 16 |
-| `tests/recovery/test_recovery.py` | 12 | 1 | 9 |
+| `tests/recovery/test_recovery.py` | 13 | 1 | 10 |
 | `tests/security/test_security.py` | 11 | 0 | 11 |
 | `tests/invariants/test_invariants.py` | 9 | 0 | 9 |
 | `tests/integration/test_api.py` | 11 | 0 | 11 |
 | `tests/property_based/test_properties.py` | 3 | 0 | 3 |
-| **Total** | **139** | **1** | **93** |
+| **Total** | **140** | **1** | **94** |
 
 ## Coverage by Category
 

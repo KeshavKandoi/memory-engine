@@ -395,3 +395,48 @@ def test_empty_model_response_and_connection_pool_recovery(clean_app_factory) ->
         health = client.get("/health")
         assert health.status_code == 200
         assert health.json() == {"status": "ok", "database": "ok"}
+
+
+def test_legacy_label_backfill_preserves_generated_titles_and_replay(client) -> None:
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import text
+
+    migration = import_module("migrations.versions.20261226_restore_task_labels")
+    label = 'Q1 "launch" — तैयारी'
+    headers = user_headers("alice")
+    for key, body in (("custom", {"task_title": label}), ("automatic", {})):
+        note = client.post(
+            "/notes", json={"content": "I promised Priya the roadmap by today."}, headers=headers
+        ).json()
+        candidate = client.post(
+            f"/notes/{note['id']}/extract", json={"mode": "rules"}, headers=headers
+        ).json()["candidates"][0]
+        result = client.post(
+            f"/candidates/{candidate['id']}/confirm",
+            json=body,
+            headers=user_headers("alice", **{"Idempotency-Key": key}),
+        )
+        assert result.status_code == 201
+
+    with get_session_factory()() as session:
+        session.execute(text("UPDATE tasks SET title_source = 'generated'"))
+        session.execute(
+            text(
+                "UPDATE idempotency_keys SET response_body = response_body "
+                "#- '{task,title_source}' #- '{commitment,task,title_source}'"
+            )
+        )
+        with Operations.context(MigrationContext.configure(session.connection())):
+            migration.upgrade()
+        tasks = session.scalars(select(Task)).all()
+        assert len(tasks) == 2
+        for task in tasks:
+            assert task.title_source == ("user_label" if task.title == label else "generated")
+        response = session.scalar(
+            select(IdempotencyKey.response_body).where(IdempotencyKey.idempotency_key == "custom")
+        )
+        assert response["task"]["title_source"] == "user_label"
+        assert response["commitment"]["task"]["title_source"] == "user_label"
